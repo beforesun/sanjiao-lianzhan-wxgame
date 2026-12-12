@@ -4,6 +4,29 @@ const { remaining } = require('../core/engine')
 const skins = require('./skins')
 const modeNames = { easy: '休闲人机', smart: '聪明人机', local: '同屏双人', online: '好友约战' }
 
+// A mid-game position with captured territory on both sides of an open move.
+const lobbyGame = {
+  points: [
+    [0.06, 0.39], [0.20, 0.15], [0.43, 0.17], [0.65, 0.12], [0.89, 0.23],
+    [0.93, 0.58], [0.79, 0.85], [0.53, 0.85], [0.32, 0.88], [0.10, 0.75],
+    [0.30, 0.47], [0.55, 0.44], [0.75, 0.43]
+  ].map(([x, y]) => ({ x, y })),
+  edges: [
+    [[0, 1], [1, 10], [0, 10]],
+    [[2, 3], [3, 11], [2, 11]],
+    [[0, 9], [9, 10], [8, 9], [8, 10]],
+    [[3, 4], [4, 12], [3, 12], [11, 12]],
+    [[1, 2], [2, 10], [10, 11], [7, 8], [7, 11]],
+    [[6, 12], [5, 6], [6, 7]]
+  ].flatMap((turn, index) => turn.map(([u, v]) => ({ u, v, owner: index % 2 + 1 }))),
+  triangles: [
+    [0, 1, 10, 1], [2, 3, 11, 2], [0, 9, 10, 1], [8, 9, 10, 1],
+    [3, 4, 12, 2], [3, 11, 12, 2], [1, 2, 10, 1], [2, 10, 11, 1]
+  ].map(([a, b, c, owner]) => ({ a, b, c, owner })),
+  currentPlayer: 1
+}
+const lobbyMove = { selected: 12, hover: 5, targets: [5] }
+
 function rect(ctx, x, y, w, h, color, radius = 0) {
   ctx.fillStyle = color
   if (!radius) return ctx.fillRect(x, y, w, h)
@@ -193,7 +216,7 @@ function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
     const start = points[interaction.selected]
     const end = points[interaction.hover]
     const color = lines[game.currentPlayer]
-    if (interaction.pointer) line(ctx, start, end || interaction.pointer, end || interaction.valid ? color : skin.muted, 2, [6, 5])
+    if (end || interaction.pointer) line(ctx, start, end || interaction.pointer, end || interaction.valid ? color : skin.muted, 2, [6, 5])
     const halo = skin.motif === 'cut' ? diamond : dot
     for (const target of interaction.targets) halo(ctx, points[target].x, points[target].y, 9, color + '48')
     if (end) dot(ctx, end.x, end.y, 11, color)
@@ -309,27 +332,10 @@ function render(ctx, viewport, view) {
     label(ctx, '三角连战', margin, titleY, compact ? 34 : 42, ink, 'left', true)
     label(ctx, '掷骰抢地盘', margin, titleY + 33, 17, muted)
     const start = titleY + 58
-    const room = bottom - start
-    const reserved = view.settings ? 257 : 244
-    const art = Math.max(30, Math.min(view.settings ? 128 : 248, room - reserved, full))
-    const p = (x, y) => ({ x: center + (x - 0.5) * full, y: start + y * art })
-    rect(ctx, margin, start, full, art, skin.rim, radius)
-    rect(ctx, margin + 3, start + 3, full - 6, art - 6, skin.paper, Math.max(0, radius - 3))
-    grid(ctx, margin + 4, start + 4, full - 8, art - 8, 14, 0.9, skin)
-    const vertices = [p(.16,.73), p(.36,.15), p(.51,.78), p(.74,.27), p(.87,.76)]
-    for (const [a, b, c, owner] of [[0,1,2,1],[1,2,3,2],[2,3,4,1]]) {
-      const triangle = [vertices[a], vertices[b], vertices[c]]
-      ctx.beginPath()
-      ctx.moveTo(triangle[0].x, triangle[0].y)
-      for (const vertex of triangle.slice(1)) ctx.lineTo(vertex.x, vertex.y)
-      ctx.closePath()
-      ctx.fillStyle = lines[owner]
-      ctx.globalAlpha = skin.land
-      ctx.fill()
-      ctx.globalAlpha = 1
-      triangle.forEach((vertex, i) => line(ctx, vertex, triangle[(i + 1) % 3], lines[owner], 1.8))
-    }
-    for (const vertex of vertices) marker(ctx, vertex.x, vertex.y, skin, 4.5)
+    // Reserve room for the taller settings panel even when the lobby is shown.
+    const art = Math.max(30, Math.min(248, bottom - start - 244, full))
+    const board = { x: margin + 9, y: start + 9, w: full - 18, h: art - 18 }
+    drawBoard(ctx, lobbyGame, board, skin, lobbyMove, viewport.dpr)
     const actionsY = start + art + 16
     const half = (full - 10) / 2
     if (view.settings) {
@@ -350,7 +356,7 @@ function render(ctx, viewport, view) {
       button('rules', '玩法规则', margin + half + 10, actionsY + 135, half, 44)
     }
     if (view.note) label(ctx, view.note, center, actionsY + (view.settings ? 222 : 200), 13, muted, 'center')
-    return { hit }
+    return { hit, board }
   }
 
   const game = view.game

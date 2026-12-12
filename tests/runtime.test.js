@@ -80,8 +80,11 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
       flush()
       assert.ok(!layout.hit.some(hit => hit.id === 'online'))
       assert.ok(layout.hit.every(hit => hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
+      const lobbyBoard = layout.board
+      press('settings')
+      assert.deepEqual(layout.board, lobbyBoard)
+      assert.ok(layout.hit.every(hit => hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
       if (mode === 'local') {
-        press('settings')
         assert.deepEqual(layout.hit.map(hit => hit.id), ['easy', 'smart', 'fewer', 'skinCollection', 'settings'])
         press('skinCollection')
         assert.deepEqual(view.unlockedSkins, ['paper', 'neon', 'chalk', 'wash'])
@@ -93,7 +96,6 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
         press('settings')
         press('local')
       } else {
-        press('settings')
         press(mode)
         press('settings')
         press('start')
@@ -185,6 +187,26 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
     Math.random = random
     delete global.wx
     delete global.requestAnimationFrame
+  }
+})
+
+test('首页预览的连线、领地和归属标记跟随皮肤', () => {
+  const viewport = { width: 375, height: 812, top: 85, bottom: 770, dpr: 2 }
+  for (const [id, skin] of Object.entries(ui.skins)) {
+    const strokes = []
+    const territories = []
+    const markers = []
+    const ctx = new Proxy({
+      stroke() { strokes.push(this.strokeStyle) },
+      fill() { if (this.globalAlpha === skin.land) territories.push(this.fillStyle) },
+      fillText(text) { if (text === '★' || text === '◆') markers.push(this.fillStyle) }
+    }, { get: (object, key) => object[key] ?? (() => {}) })
+    ui.render(ctx, viewport, { skin: id, count: 20 })
+    assert.equal(strokes.length, 23, id)
+    assert.deepEqual(new Set(strokes), new Set(Object.values(skin.lines)), id)
+    assert.equal(territories.length, 8, id)
+    assert.deepEqual(new Set(territories), new Set(Object.values(skin.lines)), id)
+    assert.deepEqual(new Set(markers), new Set(Object.values(skin.teamText)), id)
   }
 })
 
