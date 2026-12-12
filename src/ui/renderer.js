@@ -53,6 +53,44 @@ function grid(ctx, x, y, w, h, step, radius, color) {
   ctx.fill()
 }
 
+const gridRows = new WeakMap()
+const gridStep = 13
+
+function drawGridRow(ctx, board, color, dpr) {
+  const rowHeight = gridStep * dpr
+  if (!Number.isInteger(rowHeight) || rowHeight <= 0 || typeof wx === 'undefined' ||
+      typeof wx.createCanvas !== 'function' || typeof ctx.drawImage !== 'function') return false
+
+  // Align the cached row to device pixels. Non-integral row heights use the vector path.
+  const left = Math.floor(board.x * dpr)
+  const top = Math.floor(board.y * dpr)
+  const offsetX = board.x * dpr - left
+  const offsetY = board.y * dpr - top
+  let row = gridRows.get(ctx)
+  if (row === false) return false
+  try {
+    if (!row || row.width !== board.w || row.color !== color || row.dpr !== dpr ||
+        row.offsetX !== offsetX || row.offsetY !== offsetY) {
+      const canvas = row?.canvas || wx.createCanvas()
+      canvas.width = Math.ceil(offsetX + (board.w + 1) * dpr)
+      canvas.height = rowHeight
+      const rowContext = canvas.getContext('2d')
+      rowContext.clearRect(0, 0, canvas.width, canvas.height)
+      // Generate this row directly in physical coordinates to avoid resampling its edges.
+      grid(rowContext, offsetX, offsetY, board.w * dpr, rowHeight, rowHeight, 0.8 * dpr, color)
+      row = { canvas, width: board.w, color, dpr, offsetX, offsetY }
+      gridRows.set(ctx, row)
+    }
+    for (let dy = gridStep / 2; dy < board.h; dy += gridStep) {
+      ctx.drawImage(row.canvas, left / dpr, top / dpr + dy - gridStep / 2, row.canvas.width / dpr, gridStep)
+    }
+    return true
+  } catch (_) {
+    gridRows.set(ctx, false)
+    return false
+  }
+}
+
 function line(ctx, a, b, color, width, dash = []) {
   ctx.beginPath()
   ctx.setLineDash(dash)
@@ -68,10 +106,10 @@ function position(board, p) {
   return { x: board.x + p.x * board.w, y: board.y + p.y * board.h }
 }
 
-function drawBoard(ctx, game, board, skin, interaction = {}) {
+function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
   const { x, y, w, h } = board
   rect(ctx, x - 9, y - 9, w + 18, h + 18, skin.paper, 12)
-  grid(ctx, x, y, w, h, 13, 0.8, skin.grid)
+  if (!drawGridRow(ctx, board, skin.grid, dpr)) grid(ctx, x, y, w, h, gridStep, 0.8, skin.grid)
   const points = game.points.map(p => position(board, p))
   const now = Date.now()
   for (const triangle of game.triangles) {
@@ -225,7 +263,7 @@ function render(ctx, viewport, view) {
   const boardHeight = Math.max(60, Math.min(1.24 * boardWidth, controls - boardTop - 36))
   const board = { x: 28, y: boardTop + Math.max(0, (controls - boardTop - 36 - boardHeight) / 2),
     w: boardWidth, h: boardHeight }
-  drawBoard(ctx, game, board, skins[view.skin], view)
+  drawBoard(ctx, game, board, skins[view.skin], view, viewport.dpr)
   const side = game.currentPlayer === 1 ? '红方' : '蓝方'
   const status = waiting ? '等好友加入 · 房间 ' + game.roomCode : over ? '对局结束'
     : view.rolling ? side + '正在掷骰' : view.overshoot ? '点数过大，轮空'

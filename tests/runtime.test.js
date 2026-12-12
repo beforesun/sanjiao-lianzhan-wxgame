@@ -110,3 +110,54 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
     delete global.requestAnimationFrame
   }
 })
+
+test('网格离屏复用，换皮肤重绘，分数 DPR 和绘制失败时走原路径', () => {
+  let creates = 0
+  let cachedArcs = 0
+  let screenArcs = 0
+  let copies = 0
+  let fail = false
+  const empty = () => {}
+  const context = (methods = {}) => new Proxy(methods, {
+    get: (object, key) => object[key] ?? empty
+  })
+  global.wx = {
+    createCanvas() {
+      creates++
+      return { getContext: () => context({ arc() { cachedArcs++ } }) }
+    }
+  }
+  const screen = context({
+    drawImage() {
+      if (fail) throw new Error('离屏画布不受支持')
+      copies++
+    },
+    arc() { screenArcs++ }
+  })
+  const game = engine.createGame(Array.from({ length: 20 }, (_, i) => {
+    const angle = i * 2 * Math.PI / 20
+    return { x: .5 + .4 * Math.cos(angle), y: .5 + .4 * Math.sin(angle) }
+  }))
+  function render(skin, dpr) {
+    screenArcs = 0
+    ui.render(screen, { width: 375, height: 812, top: 85, bottom: 770, dpr }, { game, skin })
+    return screenArcs
+  }
+  try {
+    const normalDots = render('paper', 3)
+    assert.equal(cachedArcs, 25)
+    assert.equal(copies, 29)
+    assert.equal(render('paper', 3), normalDots)
+    assert.equal(cachedArcs, 25)
+    assert.equal(render('wash', 3), normalDots)
+    assert.equal(cachedArcs, 50)
+    assert.equal(creates, 1)
+    assert.equal(render('wash', 2.625), normalDots + 725)
+    fail = true
+    assert.equal(render('wash', 3), normalDots + 725)
+    assert.equal(render('wash', 3), normalDots + 725)
+    assert.equal(creates, 1)
+  } finally {
+    delete global.wx
+  }
+})

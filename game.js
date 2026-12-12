@@ -60,7 +60,7 @@ function resize() {
   const width = info.windowWidth
   const height = info.windowHeight
   const dpr = info.pixelRatio || 1
-  viewport = { width, height, top: Math.max(info.safeArea?.top || 0, capsule?.bottom || 0) + 10,
+  viewport = { width, height, dpr, top: Math.max(info.safeArea?.top || 0, capsule?.bottom || 0) + 10,
     bottom: Math.min(height, info.safeArea?.bottom || height) - 8 }
   canvas.width = Math.round(width * dpr)
   canvas.height = Math.round(height * dpr)
