@@ -340,7 +340,7 @@ function frame() {
     game, mode, count, muted, skin, note, effect, selected, targets, pointer: last,
     hover: targets.includes(hover) ? hover : undefined, guiding: !learned && mode !== 'online',
     settings, difficulty, cloudReady, pressed: gesture?.button?.id, rolling: diceAnimation, overshoot, ai: isAI(),
-    skinOffer: progress.pending, nextSkin: progress.skin,
+    skinOffer: progress.pending,
     unlockedSkins: skinCollection ? skinProgress.available(progress) : undefined,
     canRoll: canPlay('ROLL'), undo: canPlay('DRAW') && mode !== 'online' && history.length > 0,
     online: mode === 'online', busy
@@ -425,7 +425,10 @@ wx.onTouchEnd(event => {
     if (at.x >= button.x && at.x <= button.x + button.w && at.y >= button.y && at.y <= button.y + button.h) {
       if (button.id.startsWith('skin:')) {
         const next = button.id.slice(5)
-        if (skinCollection && skinProgress.available(progress).includes(next)) saveProgress({ ...progress, skin: next })
+        if (skinCollection && next !== skin && skinProgress.available(progress).includes(next)) {
+          skin = next
+          saveProgress({ ...progress, skin })
+        }
       } else actions[button.id]()
     }
     return

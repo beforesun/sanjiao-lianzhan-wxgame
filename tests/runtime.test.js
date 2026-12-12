@@ -82,7 +82,14 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
       assert.ok(layout.hit.every(hit => hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
       if (mode === 'local') {
         press('settings')
-        assert.deepEqual(layout.hit.map(hit => hit.id), ['easy', 'smart', 'fewer', 'settings'])
+        assert.deepEqual(layout.hit.map(hit => hit.id), ['easy', 'smart', 'fewer', 'skinCollection', 'settings'])
+        press('skinCollection')
+        assert.deepEqual(view.unlockedSkins, ['paper', 'neon', 'chalk', 'wash'])
+        press('skin:neon')
+        assert.equal(view.skin, 'neon')
+        assert.equal(storage.get('skinProgress').skin, 'neon')
+        press('skin:wash')
+        press('skinCollection')
         press('settings')
         press('local')
       } else {
@@ -152,12 +159,7 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
         press('useSkin')
         assert.equal(view.skin, 'wash')
         assert.deepEqual(storage.get('skinProgress'), { completed: 5, skin: 'adobe-brutalism', pending: null })
-        press('skinCollection')
-        assert.deepEqual(view.unlockedSkins, ['paper', 'neon', 'chalk', 'wash', 'adobe-brutalism'])
-        press('skin:neon')
-        assert.equal(view.nextSkin, 'neon')
-        press('skin:adobe-brutalism')
-        press('skinCollection')
+        assert.ok(!layout.hit.some(hit => hit.id === 'skinCollection'))
       }
       press('poster')
       assert.equal(shared.imageUrl, 'result.png')
@@ -167,6 +169,13 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
       }
       press('back')
       assert.equal(storage.get('skinProgress').completed, 5 + index)
+      if (mode === 'local') {
+        press('settings')
+        press('skinCollection')
+        assert.deepEqual(view.unlockedSkins, ['paper', 'neon', 'chalk', 'wash', 'adobe-brutalism'])
+        press('skinCollection')
+        press('settings')
+      }
     }
     delete require.cache[require.resolve('../game')]
     require('../game')
@@ -200,7 +209,7 @@ test('每完成五局解锁一套，保留当前皮肤时进度继续累计', ()
   const viewport = { width: 320, height: 568, top: 66, bottom: 550, dpr: 2 }
   const ctx = new Proxy({}, { get: (object, key) => object[key] ?? (() => {}) })
   const { hit } = ui.render(ctx, viewport, {
-    skin: progress.skin, nextSkin: progress.skin, unlockedSkins: skinProgress.available(progress)
+    skin: progress.skin, unlockedSkins: skinProgress.available(progress)
   })
   assert.equal(hit.length, 19)
   assert.ok(hit.every(button => button.h >= 44 && button.y + button.h <= viewport.bottom))

@@ -288,7 +288,7 @@ function render(ctx, viewport, view) {
   rect(ctx, 0, 0, width, height, background)
   if (view.unlockedSkins) {
     label(ctx, '已解锁皮肤', margin, top + 18, 24, ink, 'left', true)
-    label(ctx, '下一局使用「' + skins[view.nextSkin].name + '」', margin, top + 50, 14, muted)
+    label(ctx, view.note || '当前使用「' + skin.name + '」', margin, top + 50, 14, view.note ? skin.error : muted)
     const cell = (full - 16) / 3
     const rows = Math.ceil(view.unlockedSkins.length / 3)
     const spacing = Math.max(44, Math.min(60, Math.floor((bottom - top - 132) / rows)))
@@ -296,11 +296,11 @@ function render(ctx, viewport, view) {
       const sample = skins[id]
       const x = margin + (index % 3) * (cell + 8)
       const y = top + 70 + Math.floor(index / 3) * spacing
-      button('skin:' + id, sample.name, x, y, cell, 44, true, id === view.nextSkin)
+      button('skin:' + id, sample.name, x, y, cell, 44, true, id === view.skin)
       rect(ctx, x + cell / 2 - 14, y + 32, 12, 3, sample.lines[1], 1)
       rect(ctx, x + cell / 2 + 2, y + 32, 12, 3, sample.lines[2], 1)
     }
-    button('skinCollection', '返回结算', margin, top + 76 + rows * spacing, full, 44)
+    button('skinCollection', '返回设置', margin, top + 76 + rows * spacing, full, 44)
     return { hit }
   }
   if (!view.game) {
@@ -310,7 +310,7 @@ function render(ctx, viewport, view) {
     label(ctx, '掷骰抢地盘', margin, titleY + 33, 17, muted)
     const start = titleY + 58
     const room = bottom - start
-    const reserved = view.settings ? 205 : 244
+    const reserved = view.settings ? 257 : 244
     const art = Math.max(30, Math.min(view.settings ? 128 : 248, room - reserved, full))
     const p = (x, y) => ({ x: center + (x - 0.5) * full, y: start + y * art })
     rect(ctx, margin, start, full, art, skin.rim, radius)
@@ -338,17 +338,18 @@ function render(ctx, viewport, view) {
       button('fewer', '−', margin, actionsY + 52, 50, 44, view.count > 6)
       label(ctx, '棋盘点数  ' + view.count, center, actionsY + 74, 15, ink, 'center', true)
       button('more', '+', width - margin - 50, actionsY + 52, 50, 44, view.count < 20)
-      button('settings', '完成设置', margin, actionsY + 104, full, 46, true, true)
+      button('skinCollection', '换皮肤 · ' + skin.name, margin, actionsY + 104, full, 44)
+      button('settings', '完成设置', margin, actionsY + 156, full, 46, true, true)
     } else {
       button('start', '开始一局', margin, actionsY, full, 52, true, true)
       label(ctx, modeNames[view.difficulty || 'easy'] + ' · ' + view.count + ' 点棋盘', center, actionsY + 66, 13, muted, 'center')
       button('local', '同屏双人', margin, actionsY + 83, half, 44)
       const online = view.busy ? '连接中…' : view.cloudReady ? '好友约战' : '好友约战未启用'
       button('online', online, margin + half + 10, actionsY + 83, half, 44, view.cloudReady && !view.busy)
-      button('settings', '开局设置', margin, actionsY + 135, half, 44)
+      button('settings', '设置', margin, actionsY + 135, half, 44)
       button('rules', '玩法规则', margin + half + 10, actionsY + 135, half, 44)
     }
-    if (view.note) label(ctx, view.note, center, actionsY + (view.settings ? 170 : 200), 13, muted, 'center')
+    if (view.note) label(ctx, view.note, center, actionsY + (view.settings ? 222 : 200), 13, muted, 'center')
     return { hit }
   }
 
@@ -408,10 +409,8 @@ function render(ctx, viewport, view) {
       button('useSkin', '下局使用', margin, controls + 56, half, 44, true, true)
       button('keepSkin', '继续用当前', margin + half + 10, controls + 56, half, 44)
     } else {
-      const third = (full - 16) / 3
-      button(view.online ? 'back' : 'replay', view.online ? '回大厅' : '再来一局', margin, controls + 40, third, 46, true, true)
-      button('poster', '分享战报', margin + third + 8, controls + 40, third, 46)
-      button('skinCollection', '换皮肤', margin + 2 * (third + 8), controls + 40, third, 46)
+      button(view.online ? 'back' : 'replay', view.online ? '回大厅' : '再来一局', margin, controls + 40, half, 46, true, true)
+      button('poster', '分享战报', margin + half + 10, controls + 40, half, 46)
     }
   } else {
     if (!view.online) button('undo', '撤回本步', margin, controls + 27, 81, 40, view.undo)
