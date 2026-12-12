@@ -1,0 +1,33 @@
+{
+  "appid": "touristappid",
+  "compileType": "game",
+  "projectname": "sanjiao-lianzhan",
+  "cloudfunctionRoot": "cloudfunctions/",
+  "setting": {
+    "es6": true
+  },
+  "packOptions": {
+    "ignore": [
+      {
+        "type": "folder",
+        "value": "cloudfunctions"
+      },
+      {
+        "type": "folder",
+        "value": "scripts"
+      },
+      {
+        "type": "folder",
+        "value": "tests"
+      },
+      {
+        "type": "file",
+        "value": "README.md"
+      },
+      {
+        "type": "file",
+        "value": "SPEC.md"
+      }
+    ]
+  }
+}

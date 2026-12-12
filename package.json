@@ -1,0 +1,8 @@
+{
+  "name": "sanjiao-lianzhan-wxgame",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build:cloud": "node scripts/build-cloud.js"
+  }
+}

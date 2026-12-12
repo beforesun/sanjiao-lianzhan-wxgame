@@ -1,0 +1,376 @@
+const engine = require('./src/core/engine')
+const { generatePoints } = require('./src/core/generator')
+const { chooseEdge } = require('./src/core/ai')
+const ui = require('./src/ui/renderer')
+const { feedback, rewarded } = require('./src/ui/feedback')
+const net = require('./src/net/cloudRoom')
+const config = require('./src/net/config')
+
+const canvas = wx.createCanvas()
+const ctx = canvas.getContext('2d')
+const cloudReady = net.init(config.cloudEnv)
+let viewport
+let layout
+let game
+let mode
+let side
+let subscription
+let requestToken
+let session = 0
+let diceAnimation
+let overshoot
+let timer
+let effect
+let targets = []
+let selected
+let gesture
+let history = []
+let count = 20
+let muted = wx.getStorageSync('muted') === true
+let skin = wx.getStorageSync('skin')
+if (!Object.prototype.hasOwnProperty.call(ui.skins, skin)) skin = 'paper'
+let note = ''
+let noteTimer
+let skinBusy = false
+
+function resize() {
+  const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
+  const capsule = wx.getMenuButtonBoundingClientRect?.()
+  const width = info.windowWidth
+  const height = info.windowHeight
+  const dpr = info.pixelRatio || 1
+  viewport = { width, height, top: Math.max(info.safeArea?.top || 0, capsule?.bottom || 0) + 10,
+    bottom: Math.min(height, info.safeArea?.bottom || height) - 8 }
+  canvas.width = Math.round(width * dpr)
+  canvas.height = Math.round(height * dpr)
+  ctx.scale(dpr, dpr)
+}
+
+const isAI = () => (mode === 'easy' || mode === 'smart') && game?.currentPlayer === 2
+const canPlay = phase => game?.phase === phase && game.status !== 'WAITING' &&
+  !diceAnimation && !overshoot && !requestToken && !isAI() && (mode !== 'online' || side === game.currentPlayer)
+
+function notify(message) {
+  note = message
+  clearTimeout(noteTimer)
+  noteTimer = setTimeout(() => { note = '' }, 2000)
+}
+
+function clearSelection() {
+  selected = undefined
+  targets = []
+  gesture = undefined
+}
+
+function reset() {
+  session++
+  clearTimeout(timer)
+  clearTimeout(noteTimer)
+  subscription?.close()
+  subscription = undefined
+  game = undefined
+  mode = undefined
+  requestToken = undefined
+  diceAnimation = undefined
+  overshoot = undefined
+  effect = undefined
+  note = ''
+  history = []
+  clearSelection()
+}
+
+function start(localMode) {
+  reset()
+  mode = localMode
+  game = engine.createGame(generatePoints(count))
+}
+
+function update(next) {
+  const prev = game
+  game = next
+  clearSelection()
+  if (!prev || prev.edges.length + 1 !== next.edges.length) return
+  const triangles = next.triangles.slice(prev.triangles.length)
+  const edge = next.edges[next.edges.length - 1]
+  const a = next.points[edge.u]
+  const b = next.points[edge.v]
+  if (triangles.length) effect = { triangles, point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, at: Date.now() }
+  feedback(triangles.length > 1 ? 'double' : triangles.length ? 'capture' : 'line', muted,
+    triangles.length ? 'medium' : 'light')
+}
+
+function synchronize(next) {
+  if (!next || next.version <= game.version) return
+  const wasRoll = next.lastRoll !== undefined && game.phase === 'ROLL' && next.edges.length === game.edges.length
+  update(next)
+  if (wasRoll && next.lastRoll.overshoot) {
+    overshoot = next.lastRoll.value
+    clearTimeout(timer)
+    timer = setTimeout(() => { overshoot = undefined }, 900)
+  }
+}
+
+async function enterOnline(roomId) {
+  if (!cloudReady) return notify('好友约战暂未配置云环境')
+  reset()
+  mode = 'online'
+  const current = session
+  requestToken = {}
+  try {
+    const response = await (roomId ? net.call('joinRoom', { roomId }) : net.call('createRoom', { dotCount: count }))
+    if (current !== session) return
+    side = response.side
+    game = response.room
+    subscription = net.subscribe(game._id, synchronize, connected => {
+      if (!connected) notify('连接中断，正在重连')
+    })
+  } catch (error) {
+    if (current === session) notify(error.message)
+  } finally {
+    if (current === session) requestToken = undefined
+  }
+}
+
+async function submit(name, args = {}) {
+  const current = session
+  requestToken = {}
+  try {
+    const response = await net.call(name, { ...args, roomId: game._id, expectedVersion: game.version })
+    if (current === session) synchronize(response.room)
+  } catch (error) {
+    if (current === session) {
+      notify(error.message)
+      subscription?.reconnect()
+    }
+  } finally {
+    if (current === session) {
+      requestToken = undefined
+      if (name === 'rollDice') {
+        diceAnimation = undefined
+      }
+    }
+  }
+}
+
+function scheduleAI() {
+  if (!isAI() || game.phase === 'GAMEOVER') return
+  timer = setTimeout(() => {
+    if (game.phase === 'ROLL') return animateRoll()
+    const edge = chooseEdge(game, mode)
+    if (edge) {
+      update(engine.draw(game, ...edge))
+      scheduleAI()
+    }
+  }, 450)
+}
+
+function animateRoll() {
+  feedback('roll', muted)
+  diceAnimation = 1 + Math.floor(Math.random() * 6)
+  const started = Date.now()
+  const version = game.version
+  timer = setTimeout(function tick() {
+    if (Date.now() - started < 385) {
+      diceAnimation = 1 + Math.floor(Math.random() * 6)
+      timer = setTimeout(tick, 70)
+      return
+    }
+    if (mode === 'online') {
+      if (game.version !== version) {
+        diceAnimation = undefined
+        return
+      }
+      submit('rollDice')
+      return
+    }
+    diceAnimation = undefined
+    game = engine.roll(game, 1 + Math.floor(Math.random() * 6))
+    if (game.phase === 'OVERSHOOT') {
+      overshoot = game.diceValue
+      timer = setTimeout(() => {
+        game = engine.nextTurn(game)
+        overshoot = undefined
+        scheduleAI()
+      }, 900)
+    } else {
+      scheduleAI()
+    }
+  }, 70)
+}
+
+function commit(u, v) {
+  clearSelection()
+  if (!canPlay('DRAW')) return
+  if (!engine.isLegalEdge(game, u, v)) {
+    feedback('invalid', muted)
+    return notify('不能交叉或穿过其他点')
+  }
+  if (mode === 'online') return submit('submitEdge', { u, v })
+  const previous = game
+  update(engine.draw(game, u, v))
+  if (game.turnNumber === previous.turnNumber && game.phase === 'DRAW') history.push(previous)
+  else history = []
+  scheduleAI()
+}
+
+function rules() {
+  wx.showModal({
+    title: '玩法规则',
+    content: '双方轮流掷骰，按点数连线。点两点或拖动即可，连线不能交叉或穿过其他点。围出一个内部和边上都没有其他点的三角形，得 1 分。\n剩余 6 条或更少时，掷得比剩余线数大就轮空。连完全部线后，得分高的一方获胜。',
+    showCancel: false, confirmText: '知道了'
+  })
+}
+
+function cycleSkin() {
+  if (skinBusy) return
+  const names = Object.keys(ui.skins)
+  const next = names[(names.indexOf(skin) + 1) % names.length]
+  function apply() {
+    skin = next
+    wx.setStorageSync('skin', skin)
+  }
+  if (next === 'paper' || !config.rewardedAdUnitId || wx.getStorageSync('skin:' + next)) return apply()
+  skinBusy = true
+  wx.showModal({
+    title: '解锁' + ui.skins[next].name + '棋盘',
+    content: '完整观看一段激励视频即可解锁这款棋盘。',
+    confirmText: '观看',
+    async success({ confirm }) {
+      if (!confirm) return
+      try {
+        if (await rewarded(config.rewardedAdUnitId)) {
+          wx.setStorageSync('skin:' + next, true)
+          apply()
+        } else notify('未完成观看或广告暂不可用')
+      } catch (_) {
+        notify('广告暂不可用')
+      } finally { skinBusy = false }
+    },
+    complete(result) {
+      if (!result.confirm) skinBusy = false
+    }
+  })
+}
+
+const actions = {
+  fewer() { count = Math.max(6, count - 1) },
+  more() { count = Math.min(20, count + 1) },
+  easy: () => start('easy'),
+  smart: () => start('smart'),
+  local: () => start('local'),
+  online: () => enterOnline(),
+  replay: () => start(mode),
+  back: reset,
+  rules,
+  skin: cycleSkin,
+  sound() {
+    muted = !muted
+    wx.setStorageSync('muted', muted)
+  },
+  roll() { if (canPlay('ROLL')) animateRoll() },
+  undo() {
+    if (!canPlay('DRAW') || mode === 'online' || !history.length) return
+    game = engine.undo(game, history.pop())
+    effect = undefined
+    clearSelection()
+  },
+  invite() { if (game?._id) net.invitation(game._id) },
+  poster() {
+    try { ui.poster(game, ui.skins[skin]) } catch (error) { notify(error.message) }
+  }
+}
+
+function frame() {
+  const last = gesture?.pointer
+  layout = ui.render(ctx, viewport, {
+    game, count, muted, skin, note, effect, selected, targets, pointer: last,
+    valid: last && targets.includes(nearest(last)), rolling: diceAnimation, overshoot, ai: isAI(),
+    canRoll: canPlay('ROLL'), undo: canPlay('DRAW') && mode !== 'online' && history.length > 0,
+    online: mode === 'online', busy: Boolean(requestToken)
+  })
+  requestAnimationFrame(frame)
+}
+
+function touch(t) {
+  return { x: t.clientX ?? t.pageX, y: t.clientY ?? t.pageY }
+}
+
+function nearest(t) {
+  if (!game || !layout?.board) return undefined
+  let closest
+  let distance = 15
+  game.points.forEach((p, i) => {
+    const position = ui.position(layout.board, p)
+    const d = Math.hypot(position.x - t.x, position.y - t.y)
+    if (d <= distance) {
+      closest = i
+      distance = d
+    }
+  })
+  return closest
+}
+
+function select(index) {
+  selected = index
+  targets = game.points.map((_, i) => i).filter(i => engine.isLegalEdge(game, index, i))
+}
+
+wx.onTouchStart(event => {
+  if (gesture || event.touches?.length > 1 || !event.changedTouches.length) return
+  const t = event.changedTouches[0]
+  const at = touch(t)
+  const button = layout?.hit.find(h => at.x >= h.x && at.x <= h.x + h.w && at.y >= h.y && at.y <= h.y + h.h)
+  if (button) {
+    gesture = { id: t.identifier, button }
+    return
+  }
+  if (!canPlay('DRAW')) return
+  const point = nearest(at)
+  gesture = { id: t.identifier, point, previous: selected }
+  if (point !== undefined && selected === undefined) select(point)
+})
+
+wx.onTouchMove(event => {
+  const t = event.changedTouches.find(t => t.identifier === gesture?.id)
+  if (t && gesture?.point !== undefined && !gesture.button) {
+    if (selected !== gesture.point) select(gesture.point)
+    gesture.pointer = touch(t)
+  }
+})
+
+wx.onTouchEnd(event => {
+  if (!gesture) return
+  const t = event.changedTouches.find(t => t.identifier === gesture.id)
+  if (!t) return
+  const { point, pointer, previous, button } = gesture
+  gesture = undefined
+  const at = touch(t)
+  if (button) {
+    if (at.x >= button.x && at.x <= button.x + button.w && at.y >= button.y && at.y <= button.y + button.h) actions[button.id]()
+    return
+  }
+  if (!canPlay('DRAW')) return
+  const end = nearest(at)
+  if (pointer && point !== undefined && end !== undefined && point !== end) return commit(point, end)
+  if (pointer) return clearSelection()
+  if (previous !== undefined && end !== undefined && previous !== end) return commit(previous, end)
+  if (end === undefined || previous === end) return clearSelection()
+  select(end)
+})
+
+wx.onTouchCancel(clearSelection)
+wx.onWindowResize?.(resize)
+wx.showShareMenu?.({ menus: ['shareAppMessage'] })
+wx.onShareAppMessage?.(() => ({
+  title: '三角连战 · 掷骰抢地盘', query: game?._id ? 'roomId=' + encodeURIComponent(game._id) : ''
+}))
+wx.onShow(options => {
+  const roomId = options?.query?.roomId
+  if (roomId && game?._id !== roomId && !requestToken) enterOnline(roomId)
+  else subscription?.reconnect()
+})
+
+resize()
+frame()
+const launchRoom = wx.getLaunchOptionsSync?.().query?.roomId
+if (launchRoom && !requestToken) enterOnline(launchRoom)

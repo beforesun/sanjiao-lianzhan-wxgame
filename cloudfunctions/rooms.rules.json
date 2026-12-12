@@ -1,0 +1,4 @@
+{
+  "read": "auth != null && (doc.players.red.openId == auth.openid || doc.players.blue.openId == auth.openid)",
+  "write": false
+}
