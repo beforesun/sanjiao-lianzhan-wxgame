@@ -58,7 +58,7 @@ function measure(folder, instrument) {
   const onscreen = {}
   const offscreen = {}
   function track(target, ops) {
-    for (const method of ['beginPath', 'moveTo', 'arc', 'fill', 'stroke', 'drawImage']) {
+    for (const method of ['beginPath', 'moveTo', 'arc', 'fill', 'stroke', 'drawImage', 'setLineDash']) {
       const original = target[method].bind(target)
       target[method] = (...args) => {
         ops[method] = (ops[method] || 0) + 1

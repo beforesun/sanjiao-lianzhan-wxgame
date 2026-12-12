@@ -91,26 +91,37 @@ function drawGridRow(ctx, board, color, dpr) {
   }
 }
 
-function line(ctx, a, b, color, width, dash = []) {
+function line(ctx, a, b, color, width, dash) {
   ctx.beginPath()
-  ctx.setLineDash(dash)
+  if (dash) ctx.setLineDash(dash)
   ctx.moveTo(a.x, a.y)
   ctx.lineTo(b.x, b.y)
   ctx.strokeStyle = color
   ctx.lineWidth = width
   ctx.stroke()
-  ctx.setLineDash([])
+  if (dash) ctx.setLineDash([])
 }
 
 function position(board, p) {
   return { x: board.x + p.x * board.w, y: board.y + p.y * board.h }
 }
 
+const boardLayouts = new WeakMap()
+
+function layoutBoard(points, board) {
+  let layout = boardLayouts.get(points)
+  if (!layout || ['x', 'y', 'w', 'h'].some(key => layout.board[key] !== board[key])) {
+    layout = { board, points: points.map(point => position(board, point)), centers: new WeakMap() }
+    boardLayouts.set(points, layout)
+  }
+  return layout
+}
+
 function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
   const { x, y, w, h } = board
   rect(ctx, x - 9, y - 9, w + 18, h + 18, skin.paper, 12)
   if (!drawGridRow(ctx, board, skin.grid, dpr)) grid(ctx, x, y, w, h, gridStep, 0.8, skin.grid)
-  const points = game.points.map(p => position(board, p))
+  const { points, centers } = layoutBoard(game.points, board)
   const now = Date.now()
   for (const triangle of game.triangles) {
     const { a, b, c, owner } = triangle
@@ -125,7 +136,11 @@ function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
     ctx.globalAlpha = 0.24 + (animated ? 0.30 * (1 - progress) : 0)
     ctx.fill()
     ctx.globalAlpha = 1
-    const center = incenter(points[a], points[b], points[c])
+    let center = centers.get(triangle)
+    if (!center) {
+      center = incenter(points[a], points[b], points[c])
+      centers.set(triangle, center)
+    }
     const size = Math.min(19, center.r * 1.45) * (0.5 + progress * 0.5)
     if (size >= 4) label(ctx, owner === 1 ? '★' : '◆', center.x, center.y, size, teams[owner], 'center', true)
   }

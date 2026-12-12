@@ -90,7 +90,7 @@ function reset() {
   session++
   clearTimeout(timer)
   clearTimeout(noteTimer)
-  subscription?.close()
+  subscription?.pause()
   subscription = undefined
   game = undefined
   mode = undefined
@@ -120,12 +120,12 @@ function update(next) {
   const a = next.points[edge.u]
   const b = next.points[edge.v]
   if (triangles.length) effect = { triangles, point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, at: Date.now() }
-  feedback(triangles.length > 1 ? 'double' : triangles.length ? 'capture' : 'line', muted,
+  if (visible) feedback(triangles.length > 1 ? 'double' : triangles.length ? 'capture' : 'line', muted,
     triangles.length ? 'medium' : 'light')
 }
 
 function synchronize(next) {
-  if (!next || next.version <= game.version) return
+  if (!game || next?._id !== game._id || !Number.isSafeInteger(next?.version) || next.version <= game.version) return
   const wasRoll = next.lastRoll?.turnNumber !== game.lastRoll?.turnNumber &&
     next.version === game.version + 1 && game.phase === 'ROLL' && next.edges.length === game.edges.length
   // The board is immutable throughout a room; reuse its geometry after JSON snapshots.
@@ -137,53 +137,48 @@ function synchronize(next) {
   }
 }
 
-async function enterOnline(roomId) {
-  if (!cloudReady) return notify('好友约战暂未配置云环境')
-  if (roomId && roomId === joining) return
-  reset()
-  joining = roomId
-  mode = 'online'
+async function roomRequest(name, args, apply) {
   const current = session
   busy = true
   invalidate()
   try {
-    const response = await (roomId ? net.call('joinRoom', { roomId }) : net.call('createRoom', { dotCount: count }))
-    if (current !== session) return
-    side = response.side
-    game = response.room
-    subscription = net.subscribe(game._id, synchronize, connected => {
-      if (!connected) notify('连接中断，正在重连')
-    })
+    const response = await net.call(name, args)
+    if (current === session) apply(response)
   } catch (error) {
-    if (current === session) notify(error.message)
+    if (current === session) {
+      notify(error.message)
+      if (visible) subscription?.reconnect()
+    }
   } finally {
     if (current === session) {
       busy = false
       joining = undefined
+      if (name === 'rollDice') diceAnimation = undefined
       invalidate()
     }
   }
 }
 
-async function submit(name, args = {}) {
-  const current = session
-  busy = true
-  invalidate()
-  try {
-    const response = await net.call(name, { ...args, roomId: game._id, expectedVersion: game.version })
-    if (current === session) synchronize(response.room)
-  } catch (error) {
-    if (current === session) {
-      notify(error.message)
-      subscription?.reconnect()
-    }
-  } finally {
-    if (current === session) {
-      busy = false
-      if (name === 'rollDice') diceAnimation = undefined
-      invalidate()
-    }
-  }
+function enterOnline(roomId) {
+  if (!cloudReady) return notify('好友约战暂未配置云环境')
+  if (roomId && roomId === joining) return
+  reset()
+  joining = roomId
+  mode = 'online'
+  const [name, args] = roomId ? ['joinRoom', { roomId }] : ['createRoom', { dotCount: count }]
+  return roomRequest(name, args, ({ room, side: playerSide }) => {
+    subscription = net.subscribe(room._id, synchronize, connected => {
+      if (!connected) notify('连接中断，正在重连')
+    })
+    game = room
+    side = playerSide
+    if (visible) subscription.resume()
+  })
+}
+
+function submit(name, args) {
+  return roomRequest(name, { ...args, roomId: game._id, expectedVersion: game.version },
+    response => synchronize(response.room))
 }
 
 function scheduleAI() {
@@ -199,7 +194,7 @@ function scheduleAI() {
 }
 
 function animateRoll() {
-  feedback('roll', muted)
+  if (visible) feedback('roll', muted)
   diceAnimation = 1 + Math.floor(Math.random() * 6)
   const started = Date.now()
   const version = game.version
@@ -321,7 +316,7 @@ function frame() {
     game, count, muted, skin, note, effect, selected, targets, pointer: last,
     valid: last && targets.includes(nearest(last)), rolling: diceAnimation, overshoot, ai: isAI(),
     canRoll: canPlay('ROLL'), undo: canPlay('DRAW') && mode !== 'online' && history.length > 0,
-    online: mode === 'online', busy: busy
+    online: mode === 'online', busy
   })
   if (effect && Date.now() - effect.at < 850) invalidate()
 }
@@ -333,10 +328,10 @@ function touch(t) {
 function nearest(t) {
   if (!game || !layout?.board) return undefined
   let closest
-  let distance = 15
+  let distance = 15 ** 2
+  const { x, y, w, h } = layout.board
   game.points.forEach((p, i) => {
-    const position = ui.position(layout.board, p)
-    const d = Math.hypot(position.x - t.x, position.y - t.y)
+    const d = (x + p.x * w - t.x) ** 2 + (y + p.y * h - t.y) ** 2
     if (d <= distance) {
       closest = i
       distance = d
@@ -412,6 +407,7 @@ wx.onHide?.(() => {
   visible = false
   frameVersion++
   pendingFrame = undefined
+  subscription?.pause()
   clearSelection()
 })
 wx.onShow(options => {
@@ -419,7 +415,7 @@ wx.onShow(options => {
   invalidate()
   const roomId = options?.query?.roomId
   if (roomId && game?._id !== roomId) enterOnline(roomId)
-  else subscription?.reconnect()
+  else subscription?.resume()
 })
 
 resize()

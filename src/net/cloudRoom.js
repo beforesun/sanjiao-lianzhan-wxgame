@@ -30,29 +30,45 @@ function subscribe(roomId, receive, onConnection) {
   let watcher
   let retry
   let generation = 0
-  let closed = false
-  function reconnect() {
-    const current = ++generation
+  let active = false
+  let delay = 1000
+  let disconnected = false
+
+  function pause() {
+    active = false
+    generation++
     clearTimeout(retry)
-    watcher?.close()
+    retry = undefined
+    try { Promise.resolve(watcher?.close()).catch(() => {}) } catch (_) {}
     watcher = undefined
-    if (closed) return
+  }
+
+  function reconnect() {
+    pause()
+    active = true
+    const current = generation
+    const isCurrent = () => active && generation === current
     function failed() {
-      if (closed || current !== generation) return
-      onConnection(false)
-      clearTimeout(retry)
-      retry = setTimeout(reconnect, 2500)
+      if (!isCurrent() || retry !== undefined) return
+      if (!disconnected) onConnection(false)
+      disconnected = true
+      retry = setTimeout(reconnect, delay)
+      delay = Math.min(delay * 2, 16000)
     }
+
     try {
       ref.get().then(({ data }) => {
-        if (!closed && current === generation) receive(data)
+        if (isCurrent()) receive(data)
       }).catch(() => {})
       watcher = ref.watch({
         onChange(snapshot) {
-          if (closed || current !== generation) return
+          if (!isCurrent()) return
           clearTimeout(retry)
-          onConnection(true)
-          if (snapshot.docs[0]) receive(snapshot.docs[0])
+          retry = undefined
+          delay = 1000
+          if (disconnected) onConnection(true)
+          disconnected = false
+          if (snapshot?.docs?.[0]) receive(snapshot.docs[0])
         },
         onError: failed
       })
@@ -60,13 +76,11 @@ function subscribe(roomId, receive, onConnection) {
       failed()
     }
   }
-  reconnect()
+
   return {
     reconnect,
-    close() {
-      closed = true
-      reconnect()
-    }
+    resume() { if (!active) reconnect() },
+    pause
   }
 }
 
