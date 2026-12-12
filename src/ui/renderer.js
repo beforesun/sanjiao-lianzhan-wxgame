@@ -55,76 +55,6 @@ function dot(ctx, x, y, r, color) {
   ctx.fill()
 }
 
-function grid(ctx, x, y, w, h, step, radius, skin) {
-  ctx.beginPath()
-  for (let dx = step / 2; dx < w; dx += step) {
-    for (let dy = step / 2; dy < h; dy += step) {
-      const px = x + dx
-      const py = y + dy
-      if (skin.motif === 'mesh' || skin.motif === 'cut') {
-        const length = skin.motif === 'mesh' ? step * 0.42 : radius * 1.55
-        const stroke = radius * 0.35
-        ctx.rect(px - length, py - stroke, length * 2, stroke * 2)
-        ctx.rect(px - stroke, py - length, stroke * 2, length * 2)
-      } else if (skin.motif === 'dash' || skin.motif === 'perforated') {
-        const length = radius * (skin.motif === 'perforated' ? 3.1 : 1.8)
-        ctx.rect(px - length, py - radius * 0.46, length * 2, radius * 0.92)
-      } else if (skin.motif === 'slash') {
-        const span = radius * 2.3
-        ctx.moveTo(px - span, py + span)
-        ctx.lineTo(px + span, py - span)
-        ctx.lineTo(px + span + radius, py - span)
-        ctx.lineTo(px - span + radius, py + span)
-        ctx.closePath()
-      } else {
-        const r = skin.motif === 'pin' ? radius * 0.7 : skin.motif === 'punch' ? radius * 1.55 : radius
-        ctx.moveTo(px + r, py)
-        ctx.arc(px, py, r, 0, Math.PI * 2)
-      }
-    }
-  }
-  ctx.fillStyle = skin.grid
-  ctx.fill()
-}
-
-const gridRows = new WeakMap()
-const gridStep = 13
-
-function drawGridRow(ctx, board, skin, dpr) {
-  const rowHeight = gridStep * dpr
-  if (!Number.isInteger(rowHeight) || rowHeight <= 0 || typeof wx === 'undefined' ||
-      typeof wx.createCanvas !== 'function' || typeof ctx.drawImage !== 'function') return false
-
-  // Align the cached row to device pixels. Non-integral row heights use the vector path.
-  const left = Math.floor(board.x * dpr)
-  const top = Math.floor(board.y * dpr)
-  const offsetX = board.x * dpr - left
-  const offsetY = board.y * dpr - top
-  let row = gridRows.get(ctx)
-  if (row === false) return false
-  try {
-    if (!row || row.width !== board.w || row.skin !== skin || row.dpr !== dpr ||
-        row.offsetX !== offsetX || row.offsetY !== offsetY) {
-      const canvas = row?.canvas || wx.createCanvas()
-      canvas.width = Math.ceil(offsetX + (board.w + 1) * dpr)
-      canvas.height = rowHeight
-      const rowContext = canvas.getContext('2d')
-      rowContext.clearRect(0, 0, canvas.width, canvas.height)
-      // Generate this row directly in physical coordinates to avoid resampling its edges.
-      grid(rowContext, offsetX, offsetY, board.w * dpr, rowHeight, rowHeight, 0.8 * dpr, skin)
-      row = { canvas, width: board.w, skin, dpr, offsetX, offsetY }
-      gridRows.set(ctx, row)
-    }
-    for (let dy = gridStep / 2; dy < board.h; dy += gridStep) {
-      ctx.drawImage(row.canvas, left / dpr, top / dpr + dy - gridStep / 2, row.canvas.width / dpr, gridStep)
-    }
-    return true
-  } catch (_) {
-    gridRows.set(ctx, false)
-    return false
-  }
-}
-
 function line(ctx, a, b, color, width, dash) {
   ctx.beginPath()
   if (dash) ctx.setLineDash(dash)
@@ -173,13 +103,12 @@ function layoutBoard(points, board) {
   return layout
 }
 
-function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
+function drawBoard(ctx, game, board, skin, interaction = {}) {
   const { x, y, w, h } = board
   const { lines, teamText } = skin
   const radius = skin.radius ?? 13
   rect(ctx, x - 9, y - 9, w + 18, h + 18, skin.rim, radius)
   rect(ctx, x - 6, y - 6, w + 12, h + 12, skin.paper, Math.max(0, radius - 3))
-  if (!drawGridRow(ctx, board, skin, dpr)) grid(ctx, x, y, w, h, gridStep, 0.8, skin)
   const { points, centers } = layoutBoard(game.points, board)
   const effect = interaction.effect
   const elapsed = effect ? Math.max(0, Date.now() - effect.at) : Infinity
@@ -335,7 +264,7 @@ function render(ctx, viewport, view) {
     // Reserve room for the taller settings panel even when the lobby is shown.
     const art = Math.max(30, Math.min(248, bottom - start - 244, full))
     const board = { x: margin + 9, y: start + 9, w: full - 18, h: art - 18 }
-    drawBoard(ctx, lobbyGame, board, skin, lobbyMove, viewport.dpr)
+    drawBoard(ctx, lobbyGame, board, skin, lobbyMove)
     const actionsY = start + art + 16
     const half = (full - 10) / 2
     if (view.settings) {
@@ -392,7 +321,7 @@ function render(ctx, viewport, view) {
   const available = controls - boardTop - (compact ? 24 : 36)
   const boardHeight = Math.max(60, Math.min(1.24 * boardWidth, available))
   const board = { x: boardMargin, y: boardTop + Math.max(0, (available - boardHeight) / 2), w: boardWidth, h: boardHeight }
-  drawBoard(ctx, game, board, skin, view, viewport.dpr)
+  drawBoard(ctx, game, board, skin, view)
   const side = game.currentPlayer === 1 ? '红方' : '蓝方'
   const symbol = game.currentPlayer === 1 ? '★' : '◆'
   const who = symbol + ' ' + side

@@ -237,54 +237,26 @@ test('每完成五局解锁一套，保留当前皮肤时进度继续累计', ()
   assert.ok(hit.every(button => button.h >= 44 && button.y + button.h <= viewport.bottom))
 })
 
-test('网格离屏复用，换皮肤重绘，分数 DPR 和绘制失败时走原路径', () => {
-  let creates = 0
-  let cachedArcs = 0
-  let screenArcs = 0
-  let copies = 0
-  let fail = false
-  const empty = () => {}
-  const context = (methods = {}) => new Proxy(methods, {
-    get: (object, key) => object[key] ?? empty
-  })
-  global.wx = {
-    createCanvas() {
-      creates++
-      return { getContext: () => context({ arc() { cachedArcs++ } }) }
-    }
-  }
-  const screen = context({
-    drawImage() {
-      if (fail) throw new Error('离屏画布不受支持')
-      copies++
-    },
-    arc() { screenArcs++ }
-  })
+test('首页和对局只绘制可连线的棋盘点', () => {
+  const viewport = { width: 375, height: 812, top: 85, bottom: 770 }
+  const arcs = []
+  const ctx = new Proxy({
+    arc(x, y, radius) { arcs.push({ x, y, radius }) }
+  }, { get: (object, key) => object[key] ?? (() => {}) })
+  ui.render(ctx, viewport, { skin: 'paper', count: 20 })
+  assert.equal(arcs.filter(({ radius }) => radius === 5).length, 13)
+  assert.ok(arcs.every(({ radius }) => radius >= 5))
+
   const game = engine.createGame(Array.from({ length: 20 }, (_, i) => {
     const angle = i * 2 * Math.PI / 20
     return { x: .5 + .4 * Math.cos(angle), y: .5 + .4 * Math.sin(angle) }
   }))
-  function render(skin, dpr) {
-    screenArcs = 0
-    ui.render(screen, { width: 375, height: 812, top: 85, bottom: 770, dpr }, { game, skin })
-    return screenArcs
-  }
-  try {
-    const normalDots = render('paper', 3)
-    assert.equal(cachedArcs, 25)
-    assert.equal(copies, 29)
-    assert.equal(render('paper', 3), normalDots)
-    assert.equal(cachedArcs, 25)
-    const enamelDots = render('wash', 3)
-    assert.equal(enamelDots, normalDots + game.points.length)
-    assert.equal(cachedArcs, 50)
-    assert.equal(creates, 1)
-    assert.equal(render('wash', 2.625), enamelDots + 725)
-    fail = true
-    assert.equal(render('wash', 3), enamelDots + 725)
-    assert.equal(render('wash', 3), enamelDots + 725)
-    assert.equal(creates, 1)
-  } finally {
-    delete global.wx
+  for (const skin of ['paper', 'wash']) {
+    arcs.length = 0
+    const { board } = ui.render(ctx, viewport, { game, skin })
+    const points = game.points.map(point => ui.position(board, point))
+    assert.deepEqual(arcs.filter(({ radius }) => radius === 5), points.map(point => ({ ...point, radius: 5 })))
+    assert.ok(arcs.filter(({ radius }) => radius < 5).every(({ x, y }) =>
+      points.some(point => point.x === x && point.y === y)))
   }
 })
