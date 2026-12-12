@@ -35,5 +35,6 @@ module.exports = {
     disabled: '#D8CEC1', error: '#983E2A', notice: '#805022', chip: '#FFF6E6',
     lines: { 1: '#AE4B38', 2: '#315EB1' },
     teamText: { 1: '#872F24', 2: '#2B498D' }, land: 0.22
-  }
+  },
+  ...require('./yunnSkins')
 }

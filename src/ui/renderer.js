@@ -38,13 +38,23 @@ function grid(ctx, x, y, w, h, step, radius, skin) {
     for (let dy = step / 2; dy < h; dy += step) {
       const px = x + dx
       const py = y + dy
-      if (skin.motif === 'cut') {
-        ctx.rect(px - radius * 1.55, py - radius * 0.35, radius * 3.1, radius * 0.7)
-        ctx.rect(px - radius * 0.35, py - radius * 1.55, radius * 0.7, radius * 3.1)
-      } else if (skin.motif === 'dash') {
-        ctx.rect(px - radius * 1.8, py - radius * 0.46, radius * 3.6, radius * 0.92)
+      if (skin.motif === 'mesh' || skin.motif === 'cut') {
+        const length = skin.motif === 'mesh' ? step * 0.42 : radius * 1.55
+        const stroke = radius * 0.35
+        ctx.rect(px - length, py - stroke, length * 2, stroke * 2)
+        ctx.rect(px - stroke, py - length, stroke * 2, length * 2)
+      } else if (skin.motif === 'dash' || skin.motif === 'perforated') {
+        const length = radius * (skin.motif === 'perforated' ? 3.1 : 1.8)
+        ctx.rect(px - length, py - radius * 0.46, length * 2, radius * 0.92)
+      } else if (skin.motif === 'slash') {
+        const span = radius * 2.3
+        ctx.moveTo(px - span, py + span)
+        ctx.lineTo(px + span, py - span)
+        ctx.lineTo(px + span + radius, py - span)
+        ctx.lineTo(px - span + radius, py + span)
+        ctx.closePath()
       } else {
-        const r = skin.motif === 'pin' ? radius * 0.7 : radius
+        const r = skin.motif === 'pin' ? radius * 0.7 : skin.motif === 'punch' ? radius * 1.55 : radius
         ctx.moveTo(px + r, py)
         ctx.arc(px, py, r, 0, Math.PI * 2)
       }
@@ -143,8 +153,9 @@ function layoutBoard(points, board) {
 function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
   const { x, y, w, h } = board
   const { lines, teamText } = skin
-  rect(ctx, x - 9, y - 9, w + 18, h + 18, skin.rim, 13)
-  rect(ctx, x - 6, y - 6, w + 12, h + 12, skin.paper, 10)
+  const radius = skin.radius ?? 13
+  rect(ctx, x - 9, y - 9, w + 18, h + 18, skin.rim, radius)
+  rect(ctx, x - 6, y - 6, w + 12, h + 12, skin.paper, Math.max(0, radius - 3))
   if (!drawGridRow(ctx, board, skin, dpr)) grid(ctx, x, y, w, h, gridStep, 0.8, skin)
   const { points, centers } = layoutBoard(game.points, board)
   const effect = interaction.effect
@@ -255,15 +266,20 @@ function render(ctx, viewport, view) {
   const { width, height, top, bottom } = viewport
   const skin = skins[view.skin]
   const { background, ink, muted, accent, lines, teamText } = skin
+  const radius = skin.radius ?? 10
   const center = width / 2
   const margin = 20
   const full = width - margin * 2
   const hit = []
   function button(id, title, x, y, w, h, active = true, primary = false) {
     const pressed = view.pressed === id
-    const fill = primary ? (pressed ? skin.accentDown : accent) : (pressed ? skin.pressed : skin.panel)
-    rect(ctx, x, y, w, h, fill, 10)
-    label(ctx, title, x + w / 2, y + h / 2, h >= 50 ? 17 : 14, primary ? skin.onAccent : active ? ink : muted, 'center', true)
+    const hardEdges = skin.edges === 'hard'
+    const shift = hardEdges && pressed ? 2 : 0
+    const fill = primary ? (pressed ? skin.accentDown : accent) : (pressed && !hardEdges ? skin.pressed : skin.panel)
+    if (hardEdges) rect(ctx, x + 3, y + 3, w, h, skin.rim, radius)
+    rect(ctx, x + shift, y + shift, w, h, hardEdges ? skin.rim : fill, radius)
+    if (hardEdges) rect(ctx, x + shift + 1.5, y + shift + 1.5, w - 3, h - 3, fill, Math.max(0, radius - 1.5))
+    label(ctx, title, x + w / 2 + shift, y + h / 2 + shift, h >= 50 ? 17 : 14, primary ? skin.onAccent : active ? ink : muted, 'center', true)
     if (active) {
       const touchHeight = Math.max(44, h)
       hit.push({ id, x, y: y - (touchHeight - h) / 2, w, h: touchHeight })
@@ -277,10 +293,15 @@ function render(ctx, viewport, view) {
     label(ctx, '掷骰抢地盘', margin, titleY + 33, 17, muted)
     const start = titleY + 58
     const room = bottom - start
-    const art = Math.max(34, Math.min(view.settings ? 128 : 248, room - (view.settings ? 257 : 244), full))
+    const columns = width < 320 ? 5 : 6
+    const gallery = view.settings && view.skinPicker
+    const options = gallery ? Object.entries(skins) : []
+    const gridRows = Math.ceil(options.length / columns)
+    const reserved = gallery ? 116 + gridRows * 48 : view.settings ? 257 : 244
+    const art = Math.max(30, Math.min(view.settings ? 128 : 248, room - reserved, full))
     const p = (x, y) => ({ x: center + (x - 0.5) * full, y: start + y * art })
-    rect(ctx, margin, start, full, art, skin.rim, 13)
-    rect(ctx, margin + 3, start + 3, full - 6, art - 6, skin.paper, 10)
+    rect(ctx, margin, start, full, art, skin.rim, radius)
+    rect(ctx, margin + 3, start + 3, full - 6, art - 6, skin.paper, Math.max(0, radius - 3))
     grid(ctx, margin + 4, start + 4, full - 8, art - 8, 14, 0.9, skin)
     const vertices = [p(.16,.73), p(.36,.15), p(.51,.78), p(.74,.27), p(.87,.76)]
     for (const [a, b, c, owner] of [[0,1,2,1],[1,2,3,2],[2,3,4,1]]) {
@@ -298,14 +319,30 @@ function render(ctx, viewport, view) {
     for (const vertex of vertices) marker(ctx, vertex.x, vertex.y, skin, 4.5)
     const actionsY = start + art + 16
     const half = (full - 10) / 2
-    if (view.settings) {
+    if (gallery) {
+      label(ctx, skin.name, center, actionsY + 10, 16, ink, 'center', true)
+      const gap = 3
+      const cell = (full - (columns - 1) * gap) / columns
+      for (let i = 0; i < options.length; i++) {
+        const [id, sample] = options[i]
+        const x = margin + (i % columns) * (cell + gap)
+        const y = actionsY + 26 + Math.floor(i / columns) * 48
+        rect(ctx, x + 2, y + 2, cell - 4, 40, id === view.skin ? accent : sample.rim, 6)
+        rect(ctx, x + 5, y + 5, cell - 10, 34, sample.paper, 4)
+        const left = x + cell * 0.26
+        rect(ctx, left, y + 13, cell * 0.2, 18, sample.lines[1], 2)
+        rect(ctx, x + cell * 0.54, y + 13, cell * 0.2, 18, sample.lines[2], 2)
+        hit.push({ id: 'skin:' + id, x, y, w: cell, h: 44 })
+      }
+      button('skinPicker', '返回开局设置', margin, actionsY + 30 + gridRows * 48, full, 46, true, true)
+    } else if (view.settings) {
       button('easy', '休闲人机', margin, actionsY, half, 44, true, view.difficulty !== 'smart')
       button('smart', '聪明人机', margin + half + 10, actionsY, half, 44, true, view.difficulty === 'smart')
       button('fewer', '−', margin, actionsY + 52, 50, 44, view.count > 6)
       label(ctx, '棋盘点数  ' + view.count, center, actionsY + 74, 15, ink, 'center', true)
       button('more', '+', width - margin - 50, actionsY + 52, 50, 44, view.count < 20)
       button('previousSkin', '‹', margin, actionsY + 104, 50, 44)
-      label(ctx, skin.name, center, actionsY + 126, 16, ink, 'center', true)
+      button('skinPicker', skin.name + '  ▾', margin + 58, actionsY + 104, full - 116, 44)
       button('skin', '›', width - margin - 50, actionsY + 104, 50, 44)
       button('settings', '完成设置', margin, actionsY + 156, full, 46, true, true)
     } else {
@@ -317,7 +354,7 @@ function render(ctx, viewport, view) {
       button('settings', '开局设置', margin, actionsY + 135, half, 44)
       button('rules', '玩法规则', margin + half + 10, actionsY + 135, half, 44)
     }
-    if (view.note) label(ctx, view.note, center, actionsY + (view.settings ? 222 : 200), 13, muted, 'center')
+    if (view.note) label(ctx, view.note, center, actionsY + (gallery ? 94 + gridRows * 48 : view.settings ? 222 : 200), 13, muted, 'center')
     return { hit }
   }
 

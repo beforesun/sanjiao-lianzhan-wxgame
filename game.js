@@ -31,6 +31,7 @@ let gesture
 let history = []
 let count = 20
 let settings = false
+let skinPicker = false
 let difficulty = 'easy'
 let exitPrompt = false
 let learned = wx.getStorageSync('firstLineComplete') === true
@@ -113,6 +114,7 @@ function start(localMode) {
   reset()
   mode = localMode
   settings = false
+  skinPicker = false
   game = engine.createGame(generatePoints(count))
 }
 
@@ -264,9 +266,12 @@ function rules() {
 }
 
 function cycleSkin(step) {
-  if (skinBusy) return
   const names = Object.keys(ui.skins)
-  const next = names[(names.indexOf(skin) + step + names.length) % names.length]
+  chooseSkin(names[(names.indexOf(skin) + step + names.length) % names.length])
+}
+
+function chooseSkin(next) {
+  if (skinBusy || next === skin || !Object.prototype.hasOwnProperty.call(ui.skins, next)) return
   function apply() {
     skin = next
     wx.setStorageSync('skin', skin)
@@ -321,6 +326,7 @@ const actions = {
   more() { count = Math.min(20, count + 1) },
   start: () => start(difficulty),
   settings() { settings = !settings },
+  skinPicker() { skinPicker = !skinPicker },
   easy() { difficulty = 'easy' },
   smart() { difficulty = 'smart' },
   local: () => start('local'),
@@ -353,7 +359,7 @@ function frame() {
   layout = ui.render(ctx, viewport, {
     game, mode, count, muted, skin, note, effect, selected, targets, pointer: last,
     hover: targets.includes(hover) ? hover : undefined, guiding: !learned && mode !== 'online',
-    settings, difficulty, cloudReady, pressed: gesture?.button?.id, rolling: diceAnimation, overshoot, ai: isAI(),
+    settings, skinPicker, difficulty, cloudReady, pressed: gesture?.button?.id, rolling: diceAnimation, overshoot, ai: isAI(),
     canRoll: canPlay('ROLL'), undo: canPlay('DRAW') && mode !== 'online' && history.length > 0,
     online: mode === 'online', busy
   })
@@ -434,7 +440,10 @@ wx.onTouchEnd(event => {
   invalidate()
   const at = touch(t)
   if (button) {
-    if (at.x >= button.x && at.x <= button.x + button.w && at.y >= button.y && at.y <= button.y + button.h) actions[button.id]()
+    if (at.x >= button.x && at.x <= button.x + button.w && at.y >= button.y && at.y <= button.y + button.h) {
+      if (button.id.startsWith('skin:')) chooseSkin(button.id.slice(5))
+      else actions[button.id]()
+    }
     return
   }
   if (!canPlay('DRAW')) return

@@ -80,16 +80,23 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
       assert.ok(layout.hit.every(hit => hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
       if (mode === 'local') {
         press('settings')
-        for (const name of ['玻璃糖纸', '夜航信笺', '珐琅棋盘', '蓝莓手账']) {
+        assert.equal(Object.keys(ui.skins).length, 18)
+        for (const id of [...Object.keys(ui.skins).slice(1), 'paper']) {
           press('skin')
-          assert.equal(ui.skins[view.skin].name, name)
+          assert.equal(view.skin, id)
         }
         press('previousSkin')
-        assert.equal(ui.skins[view.skin].name, '珐琅棋盘')
-        assert.equal(storage.get('skin'), 'wash')
+        assert.equal(view.skin, 'linear-graphite-dark')
+        press('skinPicker')
+        const tiles = layout.hit.filter(hit => hit.id.startsWith('skin:'))
+        assert.equal(tiles.length, 18)
+        assert.ok(tiles.every(hit => hit.w >= 44 && hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
+        press('skin:dunhuang-mineral')
+        assert.equal(storage.get('skin'), 'dunhuang-mineral')
+        press('skinPicker')
         press('settings')
         press('local')
-        assert.equal(view.skin, 'wash')
+        assert.equal(view.skin, 'dunhuang-mineral')
       } else {
         press('settings')
         press(mode)

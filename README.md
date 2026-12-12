@@ -1,6 +1,6 @@
 # 三角连战 · 掷骰抢地盘
 
-原生 Canvas 2D 竖屏微信小游戏。对局支持休闲人机、聪明人机、同屏双人与好友约战。棋盘点数可在 6 至 20 之间调整。单机可撤回当前回合内的落线，四款棋盘可切换，终局可生成战报。
+原生 Canvas 2D 竖屏微信小游戏。对局支持休闲人机、聪明人机、同屏双人与好友约战。棋盘点数可在 6 至 20 之间调整。单机可撤回当前回合内的落线，18 款棋盘可切换，终局可生成战报。
 
 ## 本地运行
 
@@ -11,7 +11,7 @@
 ## 好友联机
 
 1. 使用真实的微信小游戏 AppID，在该账号下开通云开发环境。
-2. 在 `src/net/config.js` 填入环境 ID。广告位配置留空时四款棋盘直接可用。需要测试激励视频解锁时填入自己的 `rewardedAdUnitId`。
+2. 在 `src/net/config.js` 填入环境 ID。广告位配置留空时所有棋盘直接可用。需要测试激励视频解锁时填入自己的 `rewardedAdUnitId`。
 3. 在云数据库创建 `rooms` 集合，并在权限管理中应用 [rooms.rules.json](cloudfunctions/rooms.rules.json)。规则允许房间成员读状态，客户端写入统一经过云函数。数据库安全规则语法参见 [CloudBase 文档](https://docs.cloudbase.net/database/security-rules/)。
 4. 运行 `npm run build:cloud`，再将 `createRoom`、`joinRoom`、`rollDice`、`submitEdge` 四个目录分别上传并云端安装依赖。四个构建目录由命令生成，不纳入 Git。新的检出目录以及核心规则变更后都应先重新构建。
 5. 两台真机使用不同微信账号测试。红方创建房间，通过微信分享卡片邀请蓝方。完成一整局，并至少测试一次切后台后恢复和网络重连。
@@ -28,3 +28,5 @@
 - [SPEC.md](SPEC.md) 保留原始需求和验收标准。
 
 性能测试、架构决策和待验收风险见 [ENGINEERING.md](ENGINEERING.md)。
+
+14 套棋盘主题参考 [Yunn Design](https://github.com/Yunshiro/yunn-design)。[MIT 许可与版权声明](licenses/yunn-design.txt)随工程分发。
