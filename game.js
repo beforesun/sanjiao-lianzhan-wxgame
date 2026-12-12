@@ -263,10 +263,10 @@ function rules() {
   })
 }
 
-function cycleSkin() {
+function cycleSkin(step) {
   if (skinBusy) return
   const names = Object.keys(ui.skins)
-  const next = names[(names.indexOf(skin) + 1) % names.length]
+  const next = names[(names.indexOf(skin) + step + names.length) % names.length]
   function apply() {
     skin = next
     wx.setStorageSync('skin', skin)
@@ -328,7 +328,8 @@ const actions = {
   replay: () => start(mode),
   back: leave,
   rules,
-  skin: cycleSkin,
+  previousSkin: () => cycleSkin(-1),
+  skin: () => cycleSkin(1),
   sound() {
     muted = !muted
     wx.setStorageSync('muted', muted)

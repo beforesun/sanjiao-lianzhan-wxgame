@@ -7,6 +7,7 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
   const handlers = {}
   const queue = []
+  const storage = new Map()
   let view
   let layout
   let draws = 0
@@ -24,7 +25,8 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
   const ctx = new Proxy({}, { get: (object, key) => object[key] ?? (() => {}) })
   global.wx = {
     createCanvas: () => ({ getContext: () => ctx, toTempFilePathSync: () => 'result.png' }),
-    getStorageSync() {},
+    getStorageSync: key => storage.get(key),
+    setStorageSync: (key, value) => storage.set(key, value),
     getWindowInfo: () => windowInfo,
     getMenuButtonBoundingClientRect: () => ({ bottom: windowInfo === compact ? 56 : 75 }),
     shareAppMessage: options => { shared = options },
@@ -76,8 +78,19 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
       flush()
       assert.ok(!layout.hit.some(hit => hit.id === 'online'))
       assert.ok(layout.hit.every(hit => hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
-      if (mode === 'local') press('local')
-      else {
+      if (mode === 'local') {
+        press('settings')
+        for (const name of ['玻璃糖纸', '夜航信笺', '珐琅棋盘', '蓝莓手账']) {
+          press('skin')
+          assert.equal(ui.skins[view.skin].name, name)
+        }
+        press('previousSkin')
+        assert.equal(ui.skins[view.skin].name, '珐琅棋盘')
+        assert.equal(storage.get('skin'), 'wash')
+        press('settings')
+        press('local')
+        assert.equal(view.skin, 'wash')
+      } else {
         press('settings')
         press(mode)
         press('settings')
@@ -181,13 +194,14 @@ test('网格离屏复用，换皮肤重绘，分数 DPR 和绘制失败时走原
     assert.equal(copies, 29)
     assert.equal(render('paper', 3), normalDots)
     assert.equal(cachedArcs, 25)
-    assert.equal(render('wash', 3), normalDots)
+    const enamelDots = render('wash', 3)
+    assert.equal(enamelDots, normalDots + game.points.length)
     assert.equal(cachedArcs, 50)
     assert.equal(creates, 1)
-    assert.equal(render('wash', 2.625), normalDots + 725)
+    assert.equal(render('wash', 2.625), enamelDots + 725)
     fail = true
-    assert.equal(render('wash', 3), normalDots + 725)
-    assert.equal(render('wash', 3), normalDots + 725)
+    assert.equal(render('wash', 3), enamelDots + 725)
+    assert.equal(render('wash', 3), enamelDots + 725)
     assert.equal(creates, 1)
   } finally {
     delete global.wx

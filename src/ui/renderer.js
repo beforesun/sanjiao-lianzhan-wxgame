@@ -1,19 +1,8 @@
 const { incenter } = require('../core/geometry')
 const { remaining } = require('../core/engine')
 
-const teams = { 1: '#E11D48', 2: '#2563EB' }
-const skins = {
-  paper: { name: '纸笔', paper: '#FCFBF9', grid: '#E9E2D6', ink: '#343127' },
-  chalk: { name: '黑板', paper: '#162B28', grid: '#345250', ink: '#F2F6E9' },
-  neon: { name: '霓虹', paper: '#13142B', grid: '#313458', ink: '#DDFDFF' },
-  wash: { name: '水墨', paper: '#EBEDE6', grid: '#D3D9CE', ink: '#293635' }
-}
-const teamText = { 1: '#A2223C', 2: '#1746A2' }
+const skins = require('./skins')
 const modeNames = { easy: '休闲人机', smart: '聪明人机', local: '同屏双人', online: '好友约战' }
-const cream = '#F5EFE4'
-const ink = '#252C24'
-const muted = '#635F52'
-const accent = '#314738'
 
 function rect(ctx, x, y, w, h, color, radius = 0) {
   ctx.fillStyle = color
@@ -28,7 +17,7 @@ function rect(ctx, x, y, w, h, color, radius = 0) {
   ctx.fill()
 }
 
-function label(ctx, value, x, y, size, color = ink, align = 'left', heavy = false) {
+function label(ctx, value, x, y, size, color, align = 'left', heavy = false) {
   ctx.font = (heavy ? 'bold ' : '') + size + 'px sans-serif'
   ctx.fillStyle = color
   ctx.textAlign = align
@@ -43,22 +32,32 @@ function dot(ctx, x, y, r, color) {
   ctx.fill()
 }
 
-function grid(ctx, x, y, w, h, step, radius, color) {
+function grid(ctx, x, y, w, h, step, radius, skin) {
   ctx.beginPath()
   for (let dx = step / 2; dx < w; dx += step) {
     for (let dy = step / 2; dy < h; dy += step) {
-      ctx.moveTo(x + dx + radius, y + dy)
-      ctx.arc(x + dx, y + dy, radius, 0, Math.PI * 2)
+      const px = x + dx
+      const py = y + dy
+      if (skin.motif === 'cut') {
+        ctx.rect(px - radius * 1.55, py - radius * 0.35, radius * 3.1, radius * 0.7)
+        ctx.rect(px - radius * 0.35, py - radius * 1.55, radius * 0.7, radius * 3.1)
+      } else if (skin.motif === 'dash') {
+        ctx.rect(px - radius * 1.8, py - radius * 0.46, radius * 3.6, radius * 0.92)
+      } else {
+        const r = skin.motif === 'pin' ? radius * 0.7 : radius
+        ctx.moveTo(px + r, py)
+        ctx.arc(px, py, r, 0, Math.PI * 2)
+      }
     }
   }
-  ctx.fillStyle = color
+  ctx.fillStyle = skin.grid
   ctx.fill()
 }
 
 const gridRows = new WeakMap()
 const gridStep = 13
 
-function drawGridRow(ctx, board, color, dpr) {
+function drawGridRow(ctx, board, skin, dpr) {
   const rowHeight = gridStep * dpr
   if (!Number.isInteger(rowHeight) || rowHeight <= 0 || typeof wx === 'undefined' ||
       typeof wx.createCanvas !== 'function' || typeof ctx.drawImage !== 'function') return false
@@ -71,7 +70,7 @@ function drawGridRow(ctx, board, color, dpr) {
   let row = gridRows.get(ctx)
   if (row === false) return false
   try {
-    if (!row || row.width !== board.w || row.color !== color || row.dpr !== dpr ||
+    if (!row || row.width !== board.w || row.skin !== skin || row.dpr !== dpr ||
         row.offsetX !== offsetX || row.offsetY !== offsetY) {
       const canvas = row?.canvas || wx.createCanvas()
       canvas.width = Math.ceil(offsetX + (board.w + 1) * dpr)
@@ -79,8 +78,8 @@ function drawGridRow(ctx, board, color, dpr) {
       const rowContext = canvas.getContext('2d')
       rowContext.clearRect(0, 0, canvas.width, canvas.height)
       // Generate this row directly in physical coordinates to avoid resampling its edges.
-      grid(rowContext, offsetX, offsetY, board.w * dpr, rowHeight, rowHeight, 0.8 * dpr, color)
-      row = { canvas, width: board.w, color, dpr, offsetX, offsetY }
+      grid(rowContext, offsetX, offsetY, board.w * dpr, rowHeight, rowHeight, 0.8 * dpr, skin)
+      row = { canvas, width: board.w, skin, dpr, offsetX, offsetY }
       gridRows.set(ctx, row)
     }
     for (let dy = gridStep / 2; dy < board.h; dy += gridStep) {
@@ -108,6 +107,28 @@ function position(board, p) {
   return { x: board.x + p.x * board.w, y: board.y + p.y * board.h }
 }
 
+function diamond(ctx, x, y, radius, color) {
+  ctx.beginPath()
+  ctx.moveTo(x, y - radius)
+  ctx.lineTo(x + radius, y)
+  ctx.lineTo(x, y + radius)
+  ctx.lineTo(x - radius, y)
+  ctx.closePath()
+  ctx.fillStyle = color
+  ctx.fill()
+}
+
+function marker(ctx, x, y, skin, radius = 5) {
+  if (skin.motif === 'cut') {
+    diamond(ctx, x, y, radius * 1.1, skin.point)
+    dot(ctx, x, y, 1.25, skin.glint)
+  } else {
+    dot(ctx, x, y, radius, skin.point)
+    if (skin.motif === 'pin') dot(ctx, x, y, radius * 0.43, skin.glint)
+    if (skin.motif === 'dash') dot(ctx, x, y, radius * 0.45, skin.glint)
+  }
+}
+
 const boardLayouts = new WeakMap()
 
 function layoutBoard(points, board) {
@@ -121,8 +142,10 @@ function layoutBoard(points, board) {
 
 function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
   const { x, y, w, h } = board
-  rect(ctx, x - 9, y - 9, w + 18, h + 18, skin.paper, 12)
-  if (!drawGridRow(ctx, board, skin.grid, dpr)) grid(ctx, x, y, w, h, gridStep, 0.8, skin.grid)
+  const { lines, teamText } = skin
+  rect(ctx, x - 9, y - 9, w + 18, h + 18, skin.rim, 13)
+  rect(ctx, x - 6, y - 6, w + 12, h + 12, skin.paper, 10)
+  if (!drawGridRow(ctx, board, skin, dpr)) grid(ctx, x, y, w, h, gridStep, 0.8, skin)
   const { points, centers } = layoutBoard(game.points, board)
   const effect = interaction.effect
   const elapsed = effect ? Math.max(0, Date.now() - effect.at) : Infinity
@@ -133,11 +156,11 @@ function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
     ctx.lineTo(points[b].x, points[b].y)
     ctx.lineTo(points[c].x, points[c].y)
     ctx.closePath()
-    ctx.fillStyle = teams[owner]
+    ctx.fillStyle = lines[owner]
     const animated = elapsed < 520 && effect.triangles.includes(triangle)
     const progress = animated ? Math.min(1, Math.max(0, elapsed - 90) / 420) : 1
     const emphasis = animated ? Math.min(1, elapsed / 90) * (1 - progress) : 0
-    ctx.globalAlpha = 0.24 + 0.32 * emphasis
+    ctx.globalAlpha = skin.land + 0.32 * emphasis
     ctx.fill()
     ctx.globalAlpha = 1
     let center = centers.get(triangle)
@@ -146,25 +169,26 @@ function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
       centers.set(triangle, center)
     }
     const size = Math.min(19, center.r * 1.45) * (0.5 + progress * 0.5)
-    if (size >= 4) label(ctx, owner === 1 ? '★' : '◆', center.x, center.y, size, teams[owner], 'center', true)
+    if (size >= 4) label(ctx, owner === 1 ? '★' : '◆', center.x, center.y, size, teamText[owner], 'center', true)
   }
-  for (const { u, v, owner } of game.edges) line(ctx, points[u], points[v], teams[owner], 2.3)
+  for (const { u, v, owner } of game.edges) line(ctx, points[u], points[v], lines[owner], 2.3)
   if (effect?.edge && elapsed < 430) {
     const { u, v, owner } = effect.edge
     ctx.globalAlpha = 0.55 * (1 - elapsed / 430)
-    line(ctx, points[u], points[v], teams[owner], 6)
+    line(ctx, points[u], points[v], lines[owner], 6)
     ctx.globalAlpha = 1
   }
   if (Number.isInteger(interaction.selected)) {
     const start = points[interaction.selected]
     const end = points[interaction.hover]
-    const color = teams[game.currentPlayer]
-    if (interaction.pointer) line(ctx, start, end || interaction.pointer, end || interaction.valid ? color : '#88867E', 2, [6, 5])
-    for (const target of interaction.targets) dot(ctx, points[target].x, points[target].y, 9, color + '42')
+    const color = lines[game.currentPlayer]
+    if (interaction.pointer) line(ctx, start, end || interaction.pointer, end || interaction.valid ? color : skin.muted, 2, [6, 5])
+    const halo = skin.motif === 'cut' ? diamond : dot
+    for (const target of interaction.targets) halo(ctx, points[target].x, points[target].y, 9, color + '48')
     if (end) dot(ctx, end.x, end.y, 11, color)
     dot(ctx, start.x, start.y, 10, color)
   }
-  for (const point of points) dot(ctx, point.x, point.y, 5.5, skin.ink)
+  for (const point of points) marker(ctx, point.x, point.y, skin)
   if (elapsed >= 100 && elapsed < 850 && effect.triangles.length) {
     const progress = elapsed / 850
     const at = position(board, effect.point)
@@ -174,22 +198,25 @@ function drawBoard(ctx, game, board, skin, interaction = {}, dpr) {
     const cy = Math.max(y + 15, at.y - 21 - 20 * progress)
     const color = teamText[effect.triangles[0].owner]
     ctx.globalAlpha = Math.min(1, (1 - progress) * 3)
-    rect(ctx, cx - half, cy - 13, half * 2, 26, '#FFFAEF', 10)
+    if (skin.motif === 'pin') rect(ctx, cx - half, cy - 13, half * 2, 26, skin.rim, 8)
+    const border = skin.motif === 'pin' ? 2 : 0
+    rect(ctx, cx - half + border, cy - 13 + border, (half - border) * 2, 26 - border * 2,
+      skin.chip, skin.motif === 'cut' ? 13 : 8)
     label(ctx, double ? '+2  一箭双雕' : '+1', cx, cy, 15, color, 'center', true)
     ctx.globalAlpha = 1
   }
 }
 
-function die(ctx, x, y, size, value, enabled) {
-  rect(ctx, x, y + 4, size, size, enabled ? '#223628' : '#BFB8A8', 14)
-  rect(ctx, x, y, size, size, enabled ? accent : '#DDD6C7', 14)
+function die(ctx, x, y, size, value, enabled, skin) {
+  rect(ctx, x, y + 4, size, size, enabled ? skin.accentDown : skin.disabled, 14)
+  rect(ctx, x, y, size, size, enabled ? skin.accent : skin.panel, 14)
   if (!value) {
-    label(ctx, '掷骰', x + size / 2, y + size / 2, 19, enabled ? '#FFFDF7' : muted, 'center', true)
+    label(ctx, '掷骰', x + size / 2, y + size / 2, 19, enabled ? skin.onAccent : skin.muted, 'center', true)
     return
   }
   const spots = [[4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]][value - 1]
   for (const spot of spots) dot(ctx, x + size * (0.25 + spot % 3 * 0.25),
-    y + size * (0.25 + Math.floor(spot / 3) * 0.25), size * 0.067, enabled ? '#FFFDF7' : accent)
+    y + size * (0.25 + Math.floor(spot / 3) * 0.25), size * 0.067, enabled ? skin.onAccent : skin.ink)
 }
 
 function resultTitle(game) {
@@ -208,11 +235,11 @@ function poster(game, skin, mode) {
   canvas.width = 600
   canvas.height = 780
   const ctx = canvas.getContext('2d')
-  rect(ctx, 0, 0, 600, 780, cream)
-  label(ctx, '三角连战', 300, 69, 47, ink, 'center', true)
-  label(ctx, resultTitle(game), 300, 139, 32, ink, 'center', true)
+  rect(ctx, 0, 0, 600, 780, skin.background)
+  label(ctx, '三角连战', 300, 69, 47, skin.ink, 'center', true)
+  label(ctx, resultTitle(game), 300, 139, 32, skin.ink, 'center', true)
   drawBoard(ctx, game, { x: 48, y: 200, w: 504, h: 504 }, skin)
-  label(ctx, (modeNames[mode] || '掷骰抢地盘') + ' · ' + game.points.length + ' 点棋盘', 300, 748, 21, muted, 'center')
+  label(ctx, (modeNames[mode] || '掷骰抢地盘') + ' · ' + game.points.length + ' 点棋盘', 300, 748, 21, skin.muted, 'center')
   if (canvas.toTempFilePathSync) {
     const path = canvas.toTempFilePathSync({ width: 600, height: 780, fileType: 'png' })
     share(path)
@@ -226,21 +253,23 @@ function poster(game, skin, mode) {
 
 function render(ctx, viewport, view) {
   const { width, height, top, bottom } = viewport
+  const skin = skins[view.skin]
+  const { background, ink, muted, accent, lines, teamText } = skin
   const center = width / 2
   const margin = 20
   const full = width - margin * 2
   const hit = []
   function button(id, title, x, y, w, h, active = true, primary = false) {
     const pressed = view.pressed === id
-    const fill = primary ? pressed ? '#23372A' : accent : pressed ? '#DAD0BF' : '#EAE2D4'
+    const fill = primary ? (pressed ? skin.accentDown : accent) : (pressed ? skin.pressed : skin.panel)
     rect(ctx, x, y, w, h, fill, 10)
-    label(ctx, title, x + w / 2, y + h / 2, h >= 50 ? 17 : 14, primary ? '#FFFDF7' : active ? ink : '#6A6358', 'center', true)
+    label(ctx, title, x + w / 2, y + h / 2, h >= 50 ? 17 : 14, primary ? skin.onAccent : active ? ink : muted, 'center', true)
     if (active) {
       const touchHeight = Math.max(44, h)
       hit.push({ id, x, y: y - (touchHeight - h) / 2, w, h: touchHeight })
     }
   }
-  rect(ctx, 0, 0, width, height, cream)
+  rect(ctx, 0, 0, width, height, background)
   if (!view.game) {
     const compact = height <= 640
     const titleY = top + (compact ? 28 : 44)
@@ -250,8 +279,9 @@ function render(ctx, viewport, view) {
     const room = bottom - start
     const art = Math.max(34, Math.min(view.settings ? 128 : 248, room - (view.settings ? 257 : 244), full))
     const p = (x, y) => ({ x: center + (x - 0.5) * full, y: start + y * art })
-    rect(ctx, margin, start, full, art, skins[view.skin].paper, 12)
-    grid(ctx, margin, start, full, art, 14, 0.9, skins[view.skin].grid)
+    rect(ctx, margin, start, full, art, skin.rim, 13)
+    rect(ctx, margin + 3, start + 3, full - 6, art - 6, skin.paper, 10)
+    grid(ctx, margin + 4, start + 4, full - 8, art - 8, 14, 0.9, skin)
     const vertices = [p(.16,.73), p(.36,.15), p(.51,.78), p(.74,.27), p(.87,.76)]
     for (const [a, b, c, owner] of [[0,1,2,1],[1,2,3,2],[2,3,4,1]]) {
       const triangle = [vertices[a], vertices[b], vertices[c]]
@@ -259,11 +289,13 @@ function render(ctx, viewport, view) {
       ctx.moveTo(triangle[0].x, triangle[0].y)
       for (const vertex of triangle.slice(1)) ctx.lineTo(vertex.x, vertex.y)
       ctx.closePath()
-      ctx.fillStyle = teams[owner] + '36'
+      ctx.fillStyle = lines[owner]
+      ctx.globalAlpha = skin.land
       ctx.fill()
-      triangle.forEach((vertex, i) => line(ctx, vertex, triangle[(i + 1) % 3], teams[owner], 1.6))
+      ctx.globalAlpha = 1
+      triangle.forEach((vertex, i) => line(ctx, vertex, triangle[(i + 1) % 3], lines[owner], 1.8))
     }
-    for (const vertex of vertices) dot(ctx, vertex.x, vertex.y, 4.5, skins[view.skin].ink)
+    for (const vertex of vertices) marker(ctx, vertex.x, vertex.y, skin, 4.5)
     const actionsY = start + art + 16
     const half = (full - 10) / 2
     if (view.settings) {
@@ -272,7 +304,9 @@ function render(ctx, viewport, view) {
       button('fewer', '−', margin, actionsY + 52, 50, 44, view.count > 6)
       label(ctx, '棋盘点数  ' + view.count, center, actionsY + 74, 15, ink, 'center', true)
       button('more', '+', width - margin - 50, actionsY + 52, 50, 44, view.count < 20)
-      button('skin', '棋盘 · ' + skins[view.skin].name, margin, actionsY + 104, full, 44)
+      button('previousSkin', '‹', margin, actionsY + 104, 50, 44)
+      label(ctx, skin.name, center, actionsY + 126, 16, ink, 'center', true)
+      button('skin', '›', width - margin - 50, actionsY + 104, 50, 44)
       button('settings', '完成设置', margin, actionsY + 156, full, 46, true, true)
     } else {
       button('start', '开始一局', margin, actionsY, full, 52, true, true)
@@ -301,7 +335,7 @@ function render(ctx, viewport, view) {
   for (const side of [1, 2]) {
     const x = side === 1 ? margin : width - margin - tile
     const active = side === game.currentPlayer && !over && !waiting
-    rect(ctx, x, scoreY, tile, scoreHeight, teams[side] + (active ? '26' : '12'), 11)
+    rect(ctx, x, scoreY, tile, scoreHeight, lines[side] + (active ? '26' : '12'), 11)
     if (active) rect(ctx, x + (tile - 18) / 2, scoreY + scoreHeight - 3, 18, 3, teamText[side], 1)
     label(ctx, side === 1 ? '★ 红方' : '◆ 蓝方', x + tile / 2, scoreY + (compact ? 12 : 17), 13, teamText[side], 'center', true)
     label(ctx, game.scores[side], x + tile / 2, scoreY + (compact ? 30 : 43), compact ? 21 : 24, teamText[side], 'center', true)
@@ -309,9 +343,9 @@ function render(ctx, viewport, view) {
   label(ctx, rem + ' 条', center, scoreY + (compact ? 14 : 22), 18, ink, 'center', true)
   const finalStretch = rem > 0 && rem <= 6
   const summary = game.exact && !over ? '精准收官' : finalStretch ? '收官阶段' : '棋盘剩余'
-  label(ctx, summary, center, scoreY + (compact ? 32 : 45), 12, finalStretch ? '#80470F' : muted, 'center', true)
+  label(ctx, summary, center, scoreY + (compact ? 32 : 45), 12, finalStretch ? skin.notice : muted, 'center', true)
   const barY = scoreY + scoreHeight + (compact ? 6 : 10)
-  rect(ctx, margin, barY, full, 4, '#DDD4C4', 2)
+  rect(ctx, margin, barY, full, 4, skin.disabled, 2)
   if (game.edges.length) rect(ctx, margin, barY, full * game.edges.length / game.maxEdges, 4, accent, 2)
   const controls = bottom - (compact ? 110 : 125)
   const boardTop = barY + (compact ? 14 : 22)
@@ -320,7 +354,7 @@ function render(ctx, viewport, view) {
   const available = controls - boardTop - (compact ? 24 : 36)
   const boardHeight = Math.max(60, Math.min(1.24 * boardWidth, available))
   const board = { x: boardMargin, y: boardTop + Math.max(0, (available - boardHeight) / 2), w: boardWidth, h: boardHeight }
-  drawBoard(ctx, game, board, skins[view.skin], view, viewport.dpr)
+  drawBoard(ctx, game, board, skin, view, viewport.dpr)
   const side = game.currentPlayer === 1 ? '红方' : '蓝方'
   const symbol = game.currentPlayer === 1 ? '★' : '◆'
   const who = symbol + ' ' + side
@@ -331,7 +365,7 @@ function render(ctx, viewport, view) {
     : game.phase === 'ROLL' ? who + (view.canRoll ? ' · 请掷骰' : ' · 等待掷骰')
     : who + ' · 还可连 ' + game.linesLeft + ' 笔'
   if (view.note || !over) label(ctx, view.note || status, center, controls - 6, 14,
-    view.note ? '#9B341F' : ink, 'center', true)
+    view.note ? skin.error : ink, 'center', true)
   if (waiting) {
     button('invite', '邀请微信好友', margin, controls + 19, full, 50, true, true)
   } else if (over) {
@@ -344,7 +378,7 @@ function render(ctx, viewport, view) {
     const size = compact ? 56 : 64
     const dieY = controls + 12
     const value = view.canRoll ? 0 : view.rolling || view.overshoot?.value || game.diceValue || game.lastRoll?.value || 0
-    die(ctx, center - size / 2, dieY, size, value, view.canRoll)
+    die(ctx, center - size / 2, dieY, size, value, view.canRoll, skin)
     if (view.canRoll) hit.push({ id: 'roll', x: center - size / 2 - 4, y: dieY - 3, w: size + 8, h: size + 9 })
     if (view.online) button('invite', '分享房间', width - margin - 81, controls + 27, 81, 40)
     if (view.guiding && !view.ai && !view.rolling && !view.overshoot) {
