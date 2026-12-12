@@ -35,8 +35,11 @@ function hullCount(points) {
 }
 
 function inside(p, a, b, c) {
-  const signs = [cross(a, b, p), cross(b, c, p), cross(c, a, p)]
-  return signs.every(x => x >= -EPS) || signs.every(x => x <= EPS)
+  const x = cross(a, b, p)
+  const y = cross(b, c, p)
+  if ((x > EPS && y < -EPS) || (x < -EPS && y > EPS)) return false
+  const z = cross(c, a, p)
+  return (x >= -EPS && y >= -EPS && z >= -EPS) || (x <= EPS && y <= EPS && z <= EPS)
 }
 
 function incenter(a, b, c) {

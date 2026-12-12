@@ -41,6 +41,18 @@ function dot(ctx, x, y, r, color) {
   ctx.fill()
 }
 
+function grid(ctx, x, y, w, h, step, radius, color) {
+  ctx.beginPath()
+  for (let dx = step / 2; dx < w; dx += step) {
+    for (let dy = step / 2; dy < h; dy += step) {
+      ctx.moveTo(x + dx + radius, y + dy)
+      ctx.arc(x + dx, y + dy, radius, 0, Math.PI * 2)
+    }
+  }
+  ctx.fillStyle = color
+  ctx.fill()
+}
+
 function line(ctx, a, b, color, width, dash = []) {
   ctx.beginPath()
   ctx.setLineDash(dash)
@@ -59,9 +71,7 @@ function position(board, p) {
 function drawBoard(ctx, game, board, skin, interaction = {}) {
   const { x, y, w, h } = board
   rect(ctx, x - 9, y - 9, w + 18, h + 18, skin.paper, 12)
-  for (let dx = 8; dx < w; dx += 13) {
-    for (let dy = 8; dy < h; dy += 13) dot(ctx, x + dx, y + dy, 0.8, skin.grid)
-  }
+  grid(ctx, x, y, w, h, 13, 0.8, skin.grid)
   const points = game.points.map(p => position(board, p))
   const now = Date.now()
   for (const triangle of game.triangles) {
@@ -160,9 +170,7 @@ function render(ctx, viewport, view) {
     const art = Math.max(56, Math.min(235, room - 292, full))
     const p = (x, y) => ({ x: center + (x - 0.5) * full, y: start + y * art })
     rect(ctx, margin, start, full, art, skins[view.skin].paper, 12)
-    for (let x = margin + 10; x < width - margin - 5; x += 14) {
-      for (let y = start + 9; y < start + art - 4; y += 14) dot(ctx, x, y, 0.9, skins[view.skin].grid)
-    }
+    grid(ctx, margin, start, full, art, 14, 0.9, skins[view.skin].grid)
     const vertices = [p(.16,.73), p(.36,.15), p(.51,.78), p(.74,.27), p(.87,.76)]
     for (const [a, b, c, owner] of [[0,1,2,1],[1,2,3,2],[2,3,4,1]]) {
       const triangle = [vertices[a], vertices[b], vertices[c]]

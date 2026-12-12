@@ -41,7 +41,7 @@ module.exports = action => async (event = {}) => {
           const rolled = engine.roll(room, randomInt(1, 7))
           if (rolled.phase === 'OVERSHOOT') overshoot = rolled.diceValue
           changes = overshoot ? engine.nextTurn(rolled) : rolled
-          changes.lastRoll = { side, value: rolled.diceValue, overshoot: !!overshoot }
+          changes.lastRoll = { side, value: rolled.diceValue, overshoot: !!overshoot, turnNumber: room.turnNumber }
         } else {
           changes = engine.draw(room, u, v)
           if (changes.phase === 'GAMEOVER') changes.status = 'GAMEOVER'

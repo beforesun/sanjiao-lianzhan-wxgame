@@ -2,9 +2,14 @@ let cloud
 
 function init(env) {
   if (!env || !wx.cloud) return false
-  wx.cloud.init({ env })
-  cloud = wx.cloud
-  return true
+  try {
+    wx.cloud.init({ env })
+    cloud = wx.cloud
+    return true
+  } catch (error) {
+    console.error('Cloud initialization failed', error)
+    return false
+  }
 }
 
 async function call(name, data) {

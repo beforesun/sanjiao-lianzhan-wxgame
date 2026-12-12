@@ -13,7 +13,7 @@
 1. 使用真实的微信小游戏 AppID，在该账号下开通云开发环境。
 2. 在 `src/net/config.js` 填入环境 ID。广告位配置留空时四款棋盘直接可用。需要测试激励视频解锁时填入自己的 `rewardedAdUnitId`。
 3. 在云数据库创建 `rooms` 集合，并在权限管理中应用 [rooms.rules.json](cloudfunctions/rooms.rules.json)。规则允许房间成员读状态，客户端写入统一经过云函数。数据库安全规则语法参见 [CloudBase 文档](https://docs.cloudbase.net/database/security-rules/)。
-4. 运行 `npm run build:cloud`，再将 `createRoom`、`joinRoom`、`rollDice`、`submitEdge` 四个目录分别上传并云端安装依赖。修改核心规则后须重新运行该命令，确保云端与客户端使用同一份规则。
+4. 运行 `npm run build:cloud`，再将 `createRoom`、`joinRoom`、`rollDice`、`submitEdge` 四个目录分别上传并云端安装依赖。四个构建目录由命令生成，不纳入 Git。新的检出目录以及核心规则变更后都应先重新构建。
 5. 两台真机使用不同微信账号测试。红方创建房间，通过微信分享卡片邀请蓝方。完成一整局，并至少测试一次切后台后恢复和网络重连。
 
 好友房间通过分享卡片加入。六位房间号用于识别房间。当前版本的房间没有回合倒计时，玩家回到房间可接着完成当前回合。激励视频只用于解锁皮肤，联机的落线提交不可撤回。
@@ -26,3 +26,5 @@
 - `src/net/` 包含房间调用、实时监听与重连。
 - `cloudfunctions/` 包含四个部署包。服务端按微信身份和房间版本检查操作，使用事务提交房间状态。
 - [SPEC.md](SPEC.md) 保留原始需求和验收标准。
+
+性能测试、架构决策和待验收风险见 [ENGINEERING.md](ENGINEERING.md)。

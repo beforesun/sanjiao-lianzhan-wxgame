@@ -4,3 +4,7 @@ project.private.config.json
 .env
 .env.*
 coverage/
+/cloudfunctions/createRoom/
+/cloudfunctions/joinRoom/
+/cloudfunctions/rollDice/
+/cloudfunctions/submitEdge/

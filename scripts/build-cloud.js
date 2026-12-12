@@ -5,7 +5,7 @@ const root = path.join(__dirname, '..')
 for (const name of ['createRoom', 'joinRoom', 'rollDice', 'submitEdge']) {
   const folder = path.join(root, 'cloudfunctions', name)
   fs.mkdirSync(path.join(folder, 'core'), { recursive: true })
-  for (const file of ['engine.js', 'geometry.js', 'generator.js']) {
+  for (const file of ['engine.js', 'board.js', 'geometry.js', 'generator.js']) {
     fs.copyFileSync(path.join(root, 'src', 'core', file), path.join(folder, 'core', file))
   }
   fs.copyFileSync(path.join(__dirname, 'cloud-handler.js'), path.join(folder, 'handler.js'))

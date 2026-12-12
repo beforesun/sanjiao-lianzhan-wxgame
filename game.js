@@ -15,7 +15,11 @@ let game
 let mode
 let side
 let subscription
-let requestToken
+let busy = false
+let joining
+let visible = true
+let pendingFrame
+let frameVersion = 0
 let session = 0
 let diceAnimation
 let overshoot
@@ -33,6 +37,23 @@ let note = ''
 let noteTimer
 let skinBusy = false
 
+function invalidate() {
+  if (!visible || pendingFrame !== undefined) return
+  const version = frameVersion
+  pendingFrame = requestAnimationFrame(() => {
+    if (version !== frameVersion) return
+    pendingFrame = undefined
+    if (visible) frame()
+  })
+}
+
+function after(callback, delay) {
+  return setTimeout(() => {
+    callback()
+    invalidate()
+  }, delay)
+}
+
 function resize() {
   const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync()
   const capsule = wx.getMenuButtonBoundingClientRect?.()
@@ -44,22 +65,25 @@ function resize() {
   canvas.width = Math.round(width * dpr)
   canvas.height = Math.round(height * dpr)
   ctx.scale(dpr, dpr)
+  invalidate()
 }
 
 const isAI = () => (mode === 'easy' || mode === 'smart') && game?.currentPlayer === 2
 const canPlay = phase => game?.phase === phase && game.status !== 'WAITING' &&
-  !diceAnimation && !overshoot && !requestToken && !isAI() && (mode !== 'online' || side === game.currentPlayer)
+  !diceAnimation && !overshoot && !busy && !isAI() && (mode !== 'online' || side === game.currentPlayer)
 
 function notify(message) {
   note = message
   clearTimeout(noteTimer)
-  noteTimer = setTimeout(() => { note = '' }, 2000)
+  noteTimer = after(() => { note = '' }, 2000)
+  invalidate()
 }
 
 function clearSelection() {
   selected = undefined
   targets = []
   gesture = undefined
+  invalidate()
 }
 
 function reset() {
@@ -70,7 +94,8 @@ function reset() {
   subscription = undefined
   game = undefined
   mode = undefined
-  requestToken = undefined
+  busy = false
+  joining = undefined
   diceAnimation = undefined
   overshoot = undefined
   effect = undefined
@@ -101,21 +126,26 @@ function update(next) {
 
 function synchronize(next) {
   if (!next || next.version <= game.version) return
-  const wasRoll = next.lastRoll !== undefined && game.phase === 'ROLL' && next.edges.length === game.edges.length
-  update(next)
-  if (wasRoll && next.lastRoll.overshoot) {
+  const wasRoll = next.lastRoll?.turnNumber !== game.lastRoll?.turnNumber &&
+    next.version === game.version + 1 && game.phase === 'ROLL' && next.edges.length === game.edges.length
+  // The board is immutable throughout a room; reuse its geometry after JSON snapshots.
+  update({ ...next, points: game.points })
+  if (wasRoll && next.lastRoll?.overshoot) {
     overshoot = next.lastRoll.value
     clearTimeout(timer)
-    timer = setTimeout(() => { overshoot = undefined }, 900)
+    timer = after(() => { overshoot = undefined }, 900)
   }
 }
 
 async function enterOnline(roomId) {
   if (!cloudReady) return notify('好友约战暂未配置云环境')
+  if (roomId && roomId === joining) return
   reset()
+  joining = roomId
   mode = 'online'
   const current = session
-  requestToken = {}
+  busy = true
+  invalidate()
   try {
     const response = await (roomId ? net.call('joinRoom', { roomId }) : net.call('createRoom', { dotCount: count }))
     if (current !== session) return
@@ -127,13 +157,18 @@ async function enterOnline(roomId) {
   } catch (error) {
     if (current === session) notify(error.message)
   } finally {
-    if (current === session) requestToken = undefined
+    if (current === session) {
+      busy = false
+      joining = undefined
+      invalidate()
+    }
   }
 }
 
 async function submit(name, args = {}) {
   const current = session
-  requestToken = {}
+  busy = true
+  invalidate()
   try {
     const response = await net.call(name, { ...args, roomId: game._id, expectedVersion: game.version })
     if (current === session) synchronize(response.room)
@@ -144,17 +179,16 @@ async function submit(name, args = {}) {
     }
   } finally {
     if (current === session) {
-      requestToken = undefined
-      if (name === 'rollDice') {
-        diceAnimation = undefined
-      }
+      busy = false
+      if (name === 'rollDice') diceAnimation = undefined
+      invalidate()
     }
   }
 }
 
 function scheduleAI() {
   if (!isAI() || game.phase === 'GAMEOVER') return
-  timer = setTimeout(() => {
+  timer = after(() => {
     if (game.phase === 'ROLL') return animateRoll()
     const edge = chooseEdge(game, mode)
     if (edge) {
@@ -169,10 +203,10 @@ function animateRoll() {
   diceAnimation = 1 + Math.floor(Math.random() * 6)
   const started = Date.now()
   const version = game.version
-  timer = setTimeout(function tick() {
+  timer = after(function tick() {
     if (Date.now() - started < 385) {
       diceAnimation = 1 + Math.floor(Math.random() * 6)
-      timer = setTimeout(tick, 70)
+      timer = after(tick, 70)
       return
     }
     if (mode === 'online') {
@@ -187,7 +221,7 @@ function animateRoll() {
     game = engine.roll(game, 1 + Math.floor(Math.random() * 6))
     if (game.phase === 'OVERSHOOT') {
       overshoot = game.diceValue
-      timer = setTimeout(() => {
+      timer = after(() => {
         game = engine.nextTurn(game)
         overshoot = undefined
         scheduleAI()
@@ -228,6 +262,7 @@ function cycleSkin() {
   function apply() {
     skin = next
     wx.setStorageSync('skin', skin)
+    invalidate()
   }
   if (next === 'paper' || !config.rewardedAdUnitId || wx.getStorageSync('skin:' + next)) return apply()
   skinBusy = true
@@ -286,9 +321,9 @@ function frame() {
     game, count, muted, skin, note, effect, selected, targets, pointer: last,
     valid: last && targets.includes(nearest(last)), rolling: diceAnimation, overshoot, ai: isAI(),
     canRoll: canPlay('ROLL'), undo: canPlay('DRAW') && mode !== 'online' && history.length > 0,
-    online: mode === 'online', busy: Boolean(requestToken)
+    online: mode === 'online', busy: busy
   })
-  requestAnimationFrame(frame)
+  if (effect && Date.now() - effect.at < 850) invalidate()
 }
 
 function touch(t) {
@@ -312,7 +347,12 @@ function nearest(t) {
 
 function select(index) {
   selected = index
-  targets = game.points.map((_, i) => i).filter(i => engine.isLegalEdge(game, index, i))
+  targets = []
+  for (const [u, v] of engine.legalEdges(game)) {
+    if (u === index) targets.push(v)
+    if (v === index) targets.push(u)
+  }
+  invalidate()
 }
 
 wx.onTouchStart(event => {
@@ -326,15 +366,18 @@ wx.onTouchStart(event => {
   }
   if (!canPlay('DRAW')) return
   const point = nearest(at)
-  gesture = { id: t.identifier, point, previous: selected }
+  gesture = { id: t.identifier, point, previous: selected, origin: at }
   if (point !== undefined && selected === undefined) select(point)
 })
 
 wx.onTouchMove(event => {
   const t = event.changedTouches.find(t => t.identifier === gesture?.id)
   if (t && gesture?.point !== undefined && !gesture.button) {
+    const at = touch(t)
+    if (!gesture.pointer && Math.hypot(at.x - gesture.origin.x, at.y - gesture.origin.y) < 6) return
     if (selected !== gesture.point) select(gesture.point)
-    gesture.pointer = touch(t)
+    gesture.pointer = at
+    invalidate()
   }
 })
 
@@ -344,6 +387,7 @@ wx.onTouchEnd(event => {
   if (!t) return
   const { point, pointer, previous, button } = gesture
   gesture = undefined
+  invalidate()
   const at = touch(t)
   if (button) {
     if (at.x >= button.x && at.x <= button.x + button.w && at.y >= button.y && at.y <= button.y + button.h) actions[button.id]()
@@ -364,13 +408,20 @@ wx.showShareMenu?.({ menus: ['shareAppMessage'] })
 wx.onShareAppMessage?.(() => ({
   title: '三角连战 · 掷骰抢地盘', query: game?._id ? 'roomId=' + encodeURIComponent(game._id) : ''
 }))
+wx.onHide?.(() => {
+  visible = false
+  frameVersion++
+  pendingFrame = undefined
+  clearSelection()
+})
 wx.onShow(options => {
+  visible = true
+  invalidate()
   const roomId = options?.query?.roomId
-  if (roomId && game?._id !== roomId && !requestToken) enterOnline(roomId)
+  if (roomId && game?._id !== roomId) enterOnline(roomId)
   else subscription?.reconnect()
 })
 
 resize()
-frame()
 const launchRoom = wx.getLaunchOptionsSync?.().query?.roomId
-if (launchRoom && !requestToken) enterOnline(launchRoom)
+if (launchRoom && !busy) enterOnline(launchRoom)

@@ -27,6 +27,10 @@
       {
         "type": "file",
         "value": "SPEC.md"
+      },
+      {
+        "type": "file",
+        "value": "ENGINEERING.md"
       }
     ]
   }
