@@ -30,6 +30,10 @@ let selected
 let gesture
 let history = []
 let count = 20
+let settings = false
+let difficulty = 'easy'
+let exitPrompt = false
+let learned = wx.getStorageSync('firstLineComplete') === true
 let muted = wx.getStorageSync('muted') === true
 let skin = wx.getStorageSync('skin')
 if (!Object.prototype.hasOwnProperty.call(ui.skins, skin)) skin = 'paper'
@@ -70,7 +74,7 @@ function resize() {
 
 const isAI = () => (mode === 'easy' || mode === 'smart') && game?.currentPlayer === 2
 const canPlay = phase => game?.phase === phase && game.status !== 'WAITING' &&
-  !diceAnimation && !overshoot && !busy && !isAI() && (mode !== 'online' || side === game.currentPlayer)
+  !diceAnimation && !overshoot && !busy && !exitPrompt && !isAI() && (mode !== 'online' || side === game.currentPlayer)
 
 function notify(message) {
   note = message
@@ -94,6 +98,7 @@ function reset() {
   subscription = undefined
   game = undefined
   mode = undefined
+  exitPrompt = false
   busy = false
   joining = undefined
   diceAnimation = undefined
@@ -107,6 +112,7 @@ function reset() {
 function start(localMode) {
   reset()
   mode = localMode
+  settings = false
   game = engine.createGame(generatePoints(count))
 }
 
@@ -119,7 +125,11 @@ function update(next) {
   const edge = next.edges[next.edges.length - 1]
   const a = next.points[edge.u]
   const b = next.points[edge.v]
-  if (triangles.length) effect = { triangles, point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, at: Date.now() }
+  if (triangles.length) effect = { triangles, edge, point: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, at: Date.now() }
+  if (!learned && (mode === 'online' ? edge.owner === side : prev.currentPlayer === 1 || mode === 'local')) {
+    learned = true
+    wx.setStorageSync?.('firstLineComplete', true)
+  }
   if (visible) feedback(triangles.length > 1 ? 'double' : triangles.length ? 'capture' : 'line', muted,
     triangles.length ? 'medium' : 'light')
 }
@@ -131,7 +141,7 @@ function synchronize(next) {
   // The board is immutable throughout a room; reuse its geometry after JSON snapshots.
   update({ ...next, points: game.points })
   if (wasRoll && next.lastRoll?.overshoot) {
-    overshoot = next.lastRoll.value
+    overshoot = next.lastRoll
     clearTimeout(timer)
     timer = after(() => { overshoot = undefined }, 900)
   }
@@ -215,7 +225,7 @@ function animateRoll() {
     diceAnimation = undefined
     game = engine.roll(game, 1 + Math.floor(Math.random() * 6))
     if (game.phase === 'OVERSHOOT') {
-      overshoot = game.diceValue
+      overshoot = { side: game.currentPlayer, value: game.diceValue }
       timer = after(() => {
         game = engine.nextTurn(game)
         overshoot = undefined
@@ -232,7 +242,10 @@ function commit(u, v) {
   if (!canPlay('DRAW')) return
   if (!engine.isLegalEdge(game, u, v)) {
     feedback('invalid', muted)
-    return notify('不能交叉或穿过其他点')
+    if (game.edges.some(edge => (edge.u === u && edge.v === v) || (edge.u === v && edge.v === u))) {
+      return notify('这条边已经连过')
+    }
+    return notify('连线不能交叉或穿过其他点')
   }
   if (mode === 'online') return submit('submitEdge', { u, v })
   const previous = game
@@ -245,7 +258,7 @@ function commit(u, v) {
 function rules() {
   wx.showModal({
     title: '玩法规则',
-    content: '双方轮流掷骰，按点数连线。点两点或拖动即可，连线不能交叉或穿过其他点。围出一个内部和边上都没有其他点的三角形，得 1 分。\n剩余 6 条或更少时，掷得比剩余线数大就轮空。连完全部线后，得分高的一方获胜。',
+    content: '双方轮流掷骰，按点数连线。点两点或拖动即可，连线不能交叉或穿过其他点。围出一个内部和边上都没有其他点的三角形，得 1 分。一笔围成两个，得 2 分。\n剩余 6 条或更少时，掷得比剩余线数大就轮空。连完全部线后，得分高的一方获胜。',
     showCancel: false, confirmText: '知道了'
   })
 }
@@ -282,15 +295,38 @@ function cycleSkin() {
   })
 }
 
+function leave() {
+  if (!game || game.phase === 'GAMEOVER' || (!game.edges.length && mode !== 'online')) return reset()
+  if (exitPrompt) return
+  exitPrompt = true
+  const current = session
+  wx.showModal({
+    title: '返回大厅？',
+    content: mode === 'online' ? '你可以通过房间邀请重新加入。' : '结束对局会清除本局进度。',
+    confirmText: mode === 'online' ? '离开房间' : '结束对局',
+    cancelText: '继续对局',
+    success({ confirm }) {
+      if (confirm && current === session) reset()
+    },
+    complete() {
+      if (current !== session) return
+      exitPrompt = false
+      invalidate()
+    }
+  })
+}
+
 const actions = {
   fewer() { count = Math.max(6, count - 1) },
   more() { count = Math.min(20, count + 1) },
-  easy: () => start('easy'),
-  smart: () => start('smart'),
+  start: () => start(difficulty),
+  settings() { settings = !settings },
+  easy() { difficulty = 'easy' },
+  smart() { difficulty = 'smart' },
   local: () => start('local'),
   online: () => enterOnline(),
   replay: () => start(mode),
-  back: reset,
+  back: leave,
   rules,
   skin: cycleSkin,
   sound() {
@@ -306,15 +342,17 @@ const actions = {
   },
   invite() { if (game?._id) net.invitation(game._id) },
   poster() {
-    try { ui.poster(game, ui.skins[skin]) } catch (error) { notify(error.message) }
+    try { ui.poster(game, ui.skins[skin], mode) } catch (error) { notify(error.message) }
   }
 }
 
 function frame() {
   const last = gesture?.pointer
+  const hover = last && nearest(last, true)
   layout = ui.render(ctx, viewport, {
-    game, count, muted, skin, note, effect, selected, targets, pointer: last,
-    valid: last && targets.includes(nearest(last)), rolling: diceAnimation, overshoot, ai: isAI(),
+    game, mode, count, muted, skin, note, effect, selected, targets, pointer: last,
+    hover: targets.includes(hover) ? hover : undefined, guiding: !learned && mode !== 'online',
+    settings, difficulty, cloudReady, pressed: gesture?.button?.id, rolling: diceAnimation, overshoot, ai: isAI(),
     canRoll: canPlay('ROLL'), undo: canPlay('DRAW') && mode !== 'online' && history.length > 0,
     online: mode === 'online', busy
   })
@@ -325,18 +363,27 @@ function touch(t) {
   return { x: t.clientX ?? t.pageX, y: t.clientY ?? t.pageY }
 }
 
-function nearest(t) {
+function nearest(t, snap = false) {
   if (!game || !layout?.board) return undefined
   let closest
   let distance = 15 ** 2
+  let legalTarget
+  let legalDistance = 18 ** 2
   const { x, y, w, h } = layout.board
   game.points.forEach((p, i) => {
     const d = (x + p.x * w - t.x) ** 2 + (y + p.y * h - t.y) ** 2
-    if (d <= distance) {
+    if (d < distance) {
       closest = i
       distance = d
     }
+    if (snap && d < legalDistance && targets.includes(i)) {
+      legalTarget = i
+      legalDistance = d
+    }
   })
+  // Preserve a deliberate point hit. Prefer a legal point only in the gap between targets.
+  if (legalTarget !== undefined && (closest === undefined ||
+      (distance > 6 ** 2 && Math.sqrt(legalDistance) <= Math.sqrt(distance) + 4))) return legalTarget
   return closest
 }
 
@@ -357,6 +404,7 @@ wx.onTouchStart(event => {
   const button = layout?.hit.find(h => at.x >= h.x && at.x <= h.x + h.w && at.y >= h.y && at.y <= h.y + h.h)
   if (button) {
     gesture = { id: t.identifier, button }
+    invalidate()
     return
   }
   if (!canPlay('DRAW')) return
@@ -389,7 +437,7 @@ wx.onTouchEnd(event => {
     return
   }
   if (!canPlay('DRAW')) return
-  const end = nearest(at)
+  const end = nearest(at, Boolean(pointer))
   if (pointer && point !== undefined && end !== undefined && point !== end) return commit(point, end)
   if (pointer) return clearSelection()
   if (previous !== undefined && end !== undefined && previous !== end) return commit(previous, end)

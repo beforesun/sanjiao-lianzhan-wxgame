@@ -11,6 +11,10 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
   let layout
   let draws = 0
   let shared
+  let modal
+  const standard = { windowWidth: 375, windowHeight: 812, pixelRatio: 2, safeArea: { top: 44, bottom: 778 } }
+  const compact = { windowWidth: 320, windowHeight: 568, pixelRatio: 2, safeArea: { top: 20, bottom: 558 } }
+  let windowInfo = standard
   const render = ui.render
   t.mock.method(ui, 'render', (...args) => {
     view = args[2]
@@ -21,11 +25,12 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
   global.wx = {
     createCanvas: () => ({ getContext: () => ctx, toTempFilePathSync: () => 'result.png' }),
     getStorageSync() {},
-    getWindowInfo: () => ({ windowWidth: 375, windowHeight: 812, pixelRatio: 2, safeArea: { top: 44, bottom: 778 } }),
-    getMenuButtonBoundingClientRect: () => ({ bottom: 75 }),
-    shareAppMessage: options => { shared = options }
+    getWindowInfo: () => windowInfo,
+    getMenuButtonBoundingClientRect: () => ({ bottom: windowInfo === compact ? 56 : 75 }),
+    shareAppMessage: options => { shared = options },
+    showModal: options => { modal = options }
   }
-  for (const name of ['TouchStart', 'TouchMove', 'TouchEnd', 'TouchCancel', 'Show', 'Hide']) {
+  for (const name of ['TouchStart', 'TouchMove', 'TouchEnd', 'TouchCancel', 'Show', 'Hide', 'WindowResize']) {
     wx['on' + name] = handler => { handlers[name] = handler }
   }
   global.requestAnimationFrame = f => queue.push(f)
@@ -66,8 +71,22 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
   try {
     for (const mode of ['local', 'easy', 'smart']) {
       Math.random = random
-      press(mode)
+      windowInfo = mode === 'local' ? compact : standard
+      handlers.WindowResize()
+      flush()
+      assert.ok(!layout.hit.some(hit => hit.id === 'online'))
+      assert.ok(layout.hit.every(hit => hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
+      if (mode === 'local') press('local')
+      else {
+        press('settings')
+        press(mode)
+        press('settings')
+        press('start')
+      }
+      assert.equal(view.mode, mode)
+      if (mode === 'local') assert.ok(layout.board.h > 230)
       let testedUndo = false
+      let testedExit = false
       let rollCount = 0
       for (let i = 0; i < 350 && view.game.phase !== 'GAMEOVER'; i++) {
         if (view.canRoll) {
@@ -86,10 +105,23 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
           } else {
             handlers.TouchStart(event(a))
             handlers.TouchMove(event(b))
+            flush()
+            assert.equal(view.hover, v)
             handlers.TouchEnd(event(b))
             flush()
           }
           assert.equal(view.game.edges.length, before + 1)
+          assert.equal(view.guiding, false)
+          if (!testedExit) {
+            const current = view.game
+            press('back')
+            assert.equal(modal.cancelText, '继续对局')
+            modal.success({ confirm: false })
+            modal.complete()
+            flush()
+            assert.equal(view.game, current)
+            testedExit = true
+          }
           if (!testedUndo && view.undo) {
             press('undo')
             assert.equal(view.game.edges.length, before)
