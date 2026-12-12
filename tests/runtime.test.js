@@ -2,12 +2,13 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const engine = require('../src/core/engine')
 const ui = require('../src/ui/renderer')
+const skinProgress = require('../src/ui/skinProgress')
 
 test('静止及后台不重绘，前台恢复后同屏与两档人机可以走完整局', t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
   const handlers = {}
   const queue = []
-  const storage = new Map()
+  const storage = new Map([['skin', 'wash'], ['skinProgress', { completed: 4 }]])
   let view
   let layout
   let draws = 0
@@ -61,6 +62,7 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
     tap({ x: x + w / 2, y: y + h / 2 })
   }
   flush()
+  assert.equal(view.skin, 'wash')
   advance(2000)
   assert.equal(draws, 1)
   handlers.Hide()
@@ -71,7 +73,7 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
   assert.equal(draws, 2)
   const random = Math.random
   try {
-    for (const mode of ['local', 'easy', 'smart']) {
+    for (const [index, mode] of ['local', 'easy', 'smart'].entries()) {
       Math.random = random
       windowInfo = mode === 'local' ? compact : standard
       handlers.WindowResize()
@@ -80,23 +82,9 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
       assert.ok(layout.hit.every(hit => hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
       if (mode === 'local') {
         press('settings')
-        assert.equal(Object.keys(ui.skins).length, 18)
-        for (const id of [...Object.keys(ui.skins).slice(1), 'paper']) {
-          press('skin')
-          assert.equal(view.skin, id)
-        }
-        press('previousSkin')
-        assert.equal(view.skin, 'linear-graphite-dark')
-        press('skinPicker')
-        const tiles = layout.hit.filter(hit => hit.id.startsWith('skin:'))
-        assert.equal(tiles.length, 18)
-        assert.ok(tiles.every(hit => hit.w >= 44 && hit.h >= 44 && hit.y + hit.h <= windowInfo.safeArea.bottom))
-        press('skin:dunhuang-mineral')
-        assert.equal(storage.get('skin'), 'dunhuang-mineral')
-        press('skinPicker')
+        assert.deepEqual(layout.hit.map(hit => hit.id), ['easy', 'smart', 'fewer', 'settings'])
         press('settings')
         press('local')
-        assert.equal(view.skin, 'dunhuang-mineral')
       } else {
         press('settings')
         press(mode)
@@ -104,6 +92,7 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
         press('start')
       }
       assert.equal(view.mode, mode)
+      assert.equal(view.skin, mode === 'local' ? 'wash' : 'adobe-brutalism')
       if (mode === 'local') assert.ok(layout.board.h > 230)
       let testedUndo = false
       let testedExit = false
@@ -152,15 +141,69 @@ test('静止及后台不重绘，前台恢复后同屏与两档人机可以走�
       assert.ok(testedUndo)
       assert.equal(view.game.phase, 'GAMEOVER')
       assert.equal(view.game.triangles.length, view.game.maxTriangles)
+      assert.equal(storage.get('skinProgress').completed, 5 + index)
+      if (mode === 'local') {
+        assert.equal(view.skinOffer, 'adobe-brutalism')
+        assert.ok(layout.hit.every(hit => hit.y + hit.h <= windowInfo.safeArea.bottom))
+        handlers.Hide()
+        handlers.Show()
+        flush()
+        assert.equal(storage.get('skinProgress').completed, 5)
+        press('useSkin')
+        assert.equal(view.skin, 'wash')
+        assert.deepEqual(storage.get('skinProgress'), { completed: 5, skin: 'adobe-brutalism', pending: null })
+        press('skinCollection')
+        assert.deepEqual(view.unlockedSkins, ['paper', 'neon', 'chalk', 'wash', 'adobe-brutalism'])
+        press('skin:neon')
+        assert.equal(view.nextSkin, 'neon')
+        press('skin:adobe-brutalism')
+        press('skinCollection')
+      }
       press('poster')
       assert.equal(shared.imageUrl, 'result.png')
+      if (mode === 'local') {
+        press('replay')
+        assert.equal(view.skin, 'adobe-brutalism')
+      }
       press('back')
+      assert.equal(storage.get('skinProgress').completed, 5 + index)
     }
+    delete require.cache[require.resolve('../game')]
+    require('../game')
+    flush()
+    assert.equal(view.skin, 'adobe-brutalism')
   } finally {
     Math.random = random
     delete global.wx
     delete global.requestAnimationFrame
   }
+})
+
+test('每完成五局解锁一套，保留当前皮肤时进度继续累计', () => {
+  let progress = skinProgress.restore(undefined, 'toString')
+  assert.deepEqual(progress, { completed: 0, skin: 'paper', pending: null })
+  assert.deepEqual(skinProgress.available(progress), ['paper', 'neon', 'chalk', 'wash'])
+  const order = Object.keys(ui.skins).slice(4)
+  assert.equal(order.length, 14)
+  for (let played = 1; played <= 71; played++) {
+    progress = skinProgress.finish(progress)
+    const unlocked = played % 5 === 0 ? order[played / 5 - 1] : undefined
+    assert.equal(progress.completed, played)
+    assert.equal(progress.pending, unlocked ?? null)
+    if (!unlocked) continue
+    assert.deepEqual(skinProgress.restore(JSON.parse(JSON.stringify(progress))), progress)
+    progress = skinProgress.answer(progress, false)
+    assert.deepEqual(progress, { completed: played, skin: 'paper', pending: null })
+    assert.ok(skinProgress.available(progress).includes(unlocked))
+  }
+  assert.equal(skinProgress.available(progress).length, 18)
+  const viewport = { width: 320, height: 568, top: 66, bottom: 550, dpr: 2 }
+  const ctx = new Proxy({}, { get: (object, key) => object[key] ?? (() => {}) })
+  const { hit } = ui.render(ctx, viewport, {
+    skin: progress.skin, nextSkin: progress.skin, unlockedSkins: skinProgress.available(progress)
+  })
+  assert.equal(hit.length, 19)
+  assert.ok(hit.every(button => button.h >= 44 && button.y + button.h <= viewport.bottom))
 })
 
 test('网格离屏复用，换皮肤重绘，分数 DPR 和绘制失败时走原路径', () => {

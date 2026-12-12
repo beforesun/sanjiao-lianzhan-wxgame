@@ -13,22 +13,4 @@ function feedback(name, muted, vibration) {
   audio.play()
 }
 
-function rewarded(adUnitId) {
-  if (!adUnitId || !wx.createRewardedVideoAd) return Promise.resolve(true)
-  const ad = wx.createRewardedVideoAd({ adUnitId })
-  return new Promise(resolve => {
-    function finish(granted) {
-      ad.offClose(close)
-      ad.offError?.(failed)
-      resolve(granted)
-    }
-    function close(result) {
-      finish(result?.isEnded === true)
-    }
-    const failed = () => finish(false)
-    ad.onClose(close)
-    ad.onError?.(failed)
-    ad.show().catch(() => ad.load().then(() => ad.show())).catch(() => finish(false))
-  })
-}
-module.exports = { feedback, rewarded }
+module.exports = { feedback }

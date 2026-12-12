@@ -286,6 +286,23 @@ function render(ctx, viewport, view) {
     }
   }
   rect(ctx, 0, 0, width, height, background)
+  if (view.unlockedSkins) {
+    label(ctx, '已解锁皮肤', margin, top + 18, 24, ink, 'left', true)
+    label(ctx, '下一局使用「' + skins[view.nextSkin].name + '」', margin, top + 50, 14, muted)
+    const cell = (full - 16) / 3
+    const rows = Math.ceil(view.unlockedSkins.length / 3)
+    const spacing = Math.max(44, Math.min(60, Math.floor((bottom - top - 132) / rows)))
+    for (const [index, id] of view.unlockedSkins.entries()) {
+      const sample = skins[id]
+      const x = margin + (index % 3) * (cell + 8)
+      const y = top + 70 + Math.floor(index / 3) * spacing
+      button('skin:' + id, sample.name, x, y, cell, 44, true, id === view.nextSkin)
+      rect(ctx, x + cell / 2 - 14, y + 32, 12, 3, sample.lines[1], 1)
+      rect(ctx, x + cell / 2 + 2, y + 32, 12, 3, sample.lines[2], 1)
+    }
+    button('skinCollection', '返回结算', margin, top + 76 + rows * spacing, full, 44)
+    return { hit }
+  }
   if (!view.game) {
     const compact = height <= 640
     const titleY = top + (compact ? 28 : 44)
@@ -293,11 +310,7 @@ function render(ctx, viewport, view) {
     label(ctx, '掷骰抢地盘', margin, titleY + 33, 17, muted)
     const start = titleY + 58
     const room = bottom - start
-    const columns = width < 320 ? 5 : 6
-    const gallery = view.settings && view.skinPicker
-    const options = gallery ? Object.entries(skins) : []
-    const gridRows = Math.ceil(options.length / columns)
-    const reserved = gallery ? 116 + gridRows * 48 : view.settings ? 257 : 244
+    const reserved = view.settings ? 205 : 244
     const art = Math.max(30, Math.min(view.settings ? 128 : 248, room - reserved, full))
     const p = (x, y) => ({ x: center + (x - 0.5) * full, y: start + y * art })
     rect(ctx, margin, start, full, art, skin.rim, radius)
@@ -319,32 +332,13 @@ function render(ctx, viewport, view) {
     for (const vertex of vertices) marker(ctx, vertex.x, vertex.y, skin, 4.5)
     const actionsY = start + art + 16
     const half = (full - 10) / 2
-    if (gallery) {
-      label(ctx, skin.name, center, actionsY + 10, 16, ink, 'center', true)
-      const gap = 3
-      const cell = (full - (columns - 1) * gap) / columns
-      for (let i = 0; i < options.length; i++) {
-        const [id, sample] = options[i]
-        const x = margin + (i % columns) * (cell + gap)
-        const y = actionsY + 26 + Math.floor(i / columns) * 48
-        rect(ctx, x + 2, y + 2, cell - 4, 40, id === view.skin ? accent : sample.rim, 6)
-        rect(ctx, x + 5, y + 5, cell - 10, 34, sample.paper, 4)
-        const left = x + cell * 0.26
-        rect(ctx, left, y + 13, cell * 0.2, 18, sample.lines[1], 2)
-        rect(ctx, x + cell * 0.54, y + 13, cell * 0.2, 18, sample.lines[2], 2)
-        hit.push({ id: 'skin:' + id, x, y, w: cell, h: 44 })
-      }
-      button('skinPicker', '返回开局设置', margin, actionsY + 30 + gridRows * 48, full, 46, true, true)
-    } else if (view.settings) {
+    if (view.settings) {
       button('easy', '休闲人机', margin, actionsY, half, 44, true, view.difficulty !== 'smart')
       button('smart', '聪明人机', margin + half + 10, actionsY, half, 44, true, view.difficulty === 'smart')
       button('fewer', '−', margin, actionsY + 52, 50, 44, view.count > 6)
       label(ctx, '棋盘点数  ' + view.count, center, actionsY + 74, 15, ink, 'center', true)
       button('more', '+', width - margin - 50, actionsY + 52, 50, 44, view.count < 20)
-      button('previousSkin', '‹', margin, actionsY + 104, 50, 44)
-      button('skinPicker', skin.name + '  ▾', margin + 58, actionsY + 104, full - 116, 44)
-      button('skin', '›', width - margin - 50, actionsY + 104, 50, 44)
-      button('settings', '完成设置', margin, actionsY + 156, full, 46, true, true)
+      button('settings', '完成设置', margin, actionsY + 104, full, 46, true, true)
     } else {
       button('start', '开始一局', margin, actionsY, full, 52, true, true)
       label(ctx, modeNames[view.difficulty || 'easy'] + ' · ' + view.count + ' 点棋盘', center, actionsY + 66, 13, muted, 'center')
@@ -354,7 +348,7 @@ function render(ctx, viewport, view) {
       button('settings', '开局设置', margin, actionsY + 135, half, 44)
       button('rules', '玩法规则', margin + half + 10, actionsY + 135, half, 44)
     }
-    if (view.note) label(ctx, view.note, center, actionsY + (gallery ? 94 + gridRows * 48 : view.settings ? 222 : 200), 13, muted, 'center')
+    if (view.note) label(ctx, view.note, center, actionsY + (view.settings ? 170 : 200), 13, muted, 'center')
     return { hit }
   }
 
@@ -408,8 +402,17 @@ function render(ctx, viewport, view) {
   } else if (over) {
     label(ctx, resultTitle(game), center, controls + 16, compact ? 22 : 25, ink, 'center', true)
     const half = (full - 10) / 2
-    button(view.online ? 'back' : 'replay', view.online ? '回大厅' : '再来一局', margin, controls + 40, half, 46, true, true)
-    button('poster', '分享战报', margin + half + 10, controls + 40, half, 46)
+    const offer = skins[view.skinOffer]
+    if (offer) {
+      label(ctx, '解锁「' + offer.name + '」，下一局使用？', center, controls + 42, 14, ink, 'center')
+      button('useSkin', '下局使用', margin, controls + 56, half, 44, true, true)
+      button('keepSkin', '继续用当前', margin + half + 10, controls + 56, half, 44)
+    } else {
+      const third = (full - 16) / 3
+      button(view.online ? 'back' : 'replay', view.online ? '回大厅' : '再来一局', margin, controls + 40, third, 46, true, true)
+      button('poster', '分享战报', margin + third + 8, controls + 40, third, 46)
+      button('skinCollection', '换皮肤', margin + 2 * (third + 8), controls + 40, third, 46)
+    }
   } else {
     if (!view.online) button('undo', '撤回本步', margin, controls + 27, 81, 40, view.undo)
     const size = compact ? 56 : 64

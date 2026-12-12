@@ -2,7 +2,8 @@ const engine = require('./src/core/engine')
 const { generatePoints } = require('./src/core/generator')
 const { chooseEdge } = require('./src/core/ai')
 const ui = require('./src/ui/renderer')
-const { feedback, rewarded } = require('./src/ui/feedback')
+const { feedback } = require('./src/ui/feedback')
+const skinProgress = require('./src/ui/skinProgress')
 const net = require('./src/net/cloudRoom')
 const config = require('./src/net/config')
 
@@ -31,16 +32,24 @@ let gesture
 let history = []
 let count = 20
 let settings = false
-let skinPicker = false
+let skinCollection = false
 let difficulty = 'easy'
 let exitPrompt = false
 let learned = wx.getStorageSync('firstLineComplete') === true
 let muted = wx.getStorageSync('muted') === true
-let skin = wx.getStorageSync('skin')
-if (!Object.prototype.hasOwnProperty.call(ui.skins, skin)) skin = 'paper'
+let progress = skinProgress.restore(wx.getStorageSync('skinProgress'), wx.getStorageSync('skin'))
+let skin = progress.skin
 let note = ''
 let noteTimer
-let skinBusy = false
+
+function saveProgress(next) {
+  progress = next
+  try {
+    wx.setStorageSync('skinProgress', progress)
+  } catch (_) {
+    notify('本次皮肤进度暂未保存')
+  }
+}
 
 function invalidate() {
   if (!visible || pendingFrame !== undefined) return
@@ -98,6 +107,8 @@ function reset() {
   subscription?.pause()
   subscription = undefined
   game = undefined
+  skin = progress.skin
+  skinCollection = false
   mode = undefined
   exitPrompt = false
   busy = false
@@ -114,7 +125,6 @@ function start(localMode) {
   reset()
   mode = localMode
   settings = false
-  skinPicker = false
   game = engine.createGame(generatePoints(count))
 }
 
@@ -122,6 +132,7 @@ function update(next) {
   const prev = game
   game = next
   clearSelection()
+  if (prev && prev.phase !== 'GAMEOVER' && next.phase === 'GAMEOVER') saveProgress(skinProgress.finish(progress))
   if (!prev || prev.edges.length + 1 !== next.edges.length) return
   const triangles = next.triangles.slice(prev.triangles.length)
   const edge = next.edges[next.edges.length - 1]
@@ -265,39 +276,8 @@ function rules() {
   })
 }
 
-function cycleSkin(step) {
-  const names = Object.keys(ui.skins)
-  chooseSkin(names[(names.indexOf(skin) + step + names.length) % names.length])
-}
-
-function chooseSkin(next) {
-  if (skinBusy || next === skin || !Object.prototype.hasOwnProperty.call(ui.skins, next)) return
-  function apply() {
-    skin = next
-    wx.setStorageSync('skin', skin)
-    invalidate()
-  }
-  if (next === 'paper' || !config.rewardedAdUnitId || wx.getStorageSync('skin:' + next)) return apply()
-  skinBusy = true
-  wx.showModal({
-    title: '解锁' + ui.skins[next].name + '棋盘',
-    content: '完整观看一段激励视频即可解锁这款棋盘。',
-    confirmText: '观看',
-    async success({ confirm }) {
-      if (!confirm) return
-      try {
-        if (await rewarded(config.rewardedAdUnitId)) {
-          wx.setStorageSync('skin:' + next, true)
-          apply()
-        } else notify('未完成观看或广告暂不可用')
-      } catch (_) {
-        notify('广告暂不可用')
-      } finally { skinBusy = false }
-    },
-    complete(result) {
-      if (!result.confirm) skinBusy = false
-    }
-  })
+function answerSkin(use) {
+  if (game?.phase === 'GAMEOVER' && progress.pending) saveProgress(skinProgress.answer(progress, use))
 }
 
 function leave() {
@@ -326,7 +306,6 @@ const actions = {
   more() { count = Math.min(20, count + 1) },
   start: () => start(difficulty),
   settings() { settings = !settings },
-  skinPicker() { skinPicker = !skinPicker },
   easy() { difficulty = 'easy' },
   smart() { difficulty = 'smart' },
   local: () => start('local'),
@@ -334,8 +313,9 @@ const actions = {
   replay: () => start(mode),
   back: leave,
   rules,
-  previousSkin: () => cycleSkin(-1),
-  skin: () => cycleSkin(1),
+  useSkin: () => answerSkin(true),
+  keepSkin: () => answerSkin(false),
+  skinCollection() { skinCollection = !skinCollection },
   sound() {
     muted = !muted
     wx.setStorageSync('muted', muted)
@@ -359,7 +339,9 @@ function frame() {
   layout = ui.render(ctx, viewport, {
     game, mode, count, muted, skin, note, effect, selected, targets, pointer: last,
     hover: targets.includes(hover) ? hover : undefined, guiding: !learned && mode !== 'online',
-    settings, skinPicker, difficulty, cloudReady, pressed: gesture?.button?.id, rolling: diceAnimation, overshoot, ai: isAI(),
+    settings, difficulty, cloudReady, pressed: gesture?.button?.id, rolling: diceAnimation, overshoot, ai: isAI(),
+    skinOffer: progress.pending, nextSkin: progress.skin,
+    unlockedSkins: skinCollection ? skinProgress.available(progress) : undefined,
     canRoll: canPlay('ROLL'), undo: canPlay('DRAW') && mode !== 'online' && history.length > 0,
     online: mode === 'online', busy
   })
@@ -441,8 +423,10 @@ wx.onTouchEnd(event => {
   const at = touch(t)
   if (button) {
     if (at.x >= button.x && at.x <= button.x + button.w && at.y >= button.y && at.y <= button.y + button.h) {
-      if (button.id.startsWith('skin:')) chooseSkin(button.id.slice(5))
-      else actions[button.id]()
+      if (button.id.startsWith('skin:')) {
+        const next = button.id.slice(5)
+        if (skinCollection && skinProgress.available(progress).includes(next)) saveProgress({ ...progress, skin: next })
+      } else actions[button.id]()
     }
     return
   }
